@@ -6,16 +6,14 @@ tool github.com/pressly/goose/v3/cmd/goose
 
 require (
 	github.com/jackc/pgx/v5 v5.12.0
+	// RSS and Atom parsing.
+	github.com/mmcdole/gofeed v1.5.0
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/rotisserie/eris v0.5.4
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0
-	gopkg.in/yaml.v3 v3.0.1
 	gorm.io/driver/postgres v1.6.3
 	gorm.io/gorm v1.31.2
 )
-
-// RSS and Atom parsing.
-require github.com/mmcdole/gofeed v1.5.0
 
 require (
 	dario.cat/mergo v1.0.2 // indirect
@@ -65,7 +63,6 @@ require (
 	github.com/joho/godotenv v1.5.1 // indirect
 	github.com/jonboulle/clockwork v0.5.0 // indirect
 	github.com/klauspost/compress v1.20.4 // indirect
-	github.com/kr/text v0.2.0 // indirect
 	github.com/kylelemons/godebug v1.1.0 // indirect
 	github.com/lufia/plan9stats v0.0.0-20260330125221-c963978e514e // indirect
 	github.com/magiconair/properties v1.18.12 // indirect
