@@ -1,5 +1,12 @@
 # Example configuration for the news crawler. Every key is optional: the values
-# below are the built-in defaults. Environment variables win over this file.
+# below are the built-in defaults, and environment variables win over this file.
+#
+# This tracked file is a template and documentation, not the app's config. The
+# binary only reads a YAML file named with -config or NEWS_SCRAPER_CONFIG. For
+# local overrides copy this file to config.yaml next to it (git-ignored), edit
+# the copy, then run it explicitly:
+#   NEWS_SCRAPER_CONFIG=configs/config.yaml make run
+#   go run ./cmd/scraper -config configs/config.yaml
 app:
   # Deployment environment: development, test or production.
   # Environment variable: NEWS_SCRAPER_APP_ENV
@@ -13,3 +20,20 @@ log:
   # Output encoding: json or text.
   # Environment variable: NEWS_SCRAPER_LOG_FORMAT
   format: json
+
+# PostgreSQL connection pool. The URL default points at the local compose
+# database started with `make up` from the repository root; its credentials are
+# local development values, not secrets. Override the URL outside local
+# development and never commit a real connection string.
+db:
+  # PostgreSQL connection string.
+  # Environment variable: NEWS_SCRAPER_DB_URL
+  url: postgres://news_scraper:news_scraper@localhost:5433/market_intel?sslmode=disable
+
+  # Maximum number of open connections in the pool.
+  # Environment variable: NEWS_SCRAPER_DB_MAX_OPEN_CONNS
+  max_open_conns: 10
+
+  # Maximum number of idle connections kept in the pool.
+  # Environment variable: NEWS_SCRAPER_DB_MAX_IDLE_CONNS
+  max_idle_conns: 5

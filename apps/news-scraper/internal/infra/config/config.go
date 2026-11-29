@@ -11,8 +11,10 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rotisserie/eris"
@@ -20,16 +22,26 @@ import (
 )
 
 const (
-	envConfigPath = "NEWS_SCRAPER_CONFIG"
-	envAppEnv     = "NEWS_SCRAPER_APP_ENV"
-	envLogLevel   = "NEWS_SCRAPER_LOG_LEVEL"
-	envLogFormat  = "NEWS_SCRAPER_LOG_FORMAT"
+	envConfigPath     = "NEWS_SCRAPER_CONFIG"
+	envAppEnv         = "NEWS_SCRAPER_APP_ENV"
+	envLogLevel       = "NEWS_SCRAPER_LOG_LEVEL"
+	envLogFormat      = "NEWS_SCRAPER_LOG_FORMAT"
+	envDBURL          = "NEWS_SCRAPER_DB_URL"
+	envDBMaxOpenConns = "NEWS_SCRAPER_DB_MAX_OPEN_CONNS"
+	envDBMaxIdleConns = "NEWS_SCRAPER_DB_MAX_IDLE_CONNS"
 )
 
 const (
 	defaultAppEnv    = "development"
 	defaultLogLevel  = "info"
 	defaultLogFormat = "json"
+
+	// The default database URL points at the compose instance started with
+	// `make up` from the repository root. The password is a local development
+	// credential, not a secret; other environments set NEWS_SCRAPER_DB_URL.
+	defaultDBURL          = "postgres://news_scraper:news_scraper@localhost:5433/market_intel?sslmode=disable"
+	defaultDBMaxOpenConns = 10
+	defaultDBMaxIdleConns = 5
 )
 
 var (
@@ -42,6 +54,7 @@ var (
 type Config struct {
 	App AppConfig `yaml:"app"`
 	Log LogConfig `yaml:"log"`
+	DB  DBConfig  `yaml:"db"`
 }
 
 // AppConfig describes the running application.
@@ -58,12 +71,27 @@ type LogConfig struct {
 	Format string `yaml:"format"`
 }
 
+// DBConfig describes the PostgreSQL connection pool.
+type DBConfig struct {
+	// URL is the PostgreSQL connection string.
+	URL string `yaml:"url"`
+	// MaxOpenConns is the maximum number of open connections in the pool.
+	MaxOpenConns int `yaml:"max_open_conns"`
+	// MaxIdleConns is the maximum number of idle connections kept in the pool.
+	MaxIdleConns int `yaml:"max_idle_conns"`
+}
+
 // Default returns the configuration used when no file and no environment
 // variable is present.
 func Default() Config {
 	return Config{
 		App: AppConfig{Env: defaultAppEnv},
 		Log: LogConfig{Level: defaultLogLevel, Format: defaultLogFormat},
+		DB: DBConfig{
+			URL:          defaultDBURL,
+			MaxOpenConns: defaultDBMaxOpenConns,
+			MaxIdleConns: defaultDBMaxIdleConns,
+		},
 	}
 }
 
@@ -100,7 +128,45 @@ func (c Config) Validate() error {
 	if err := checkAllowed("log.level", c.Log.Level, logLevels); err != nil {
 		return err
 	}
-	return checkAllowed("log.format", c.Log.Format, logFormats)
+	if err := checkAllowed("log.format", c.Log.Format, logFormats); err != nil {
+		return err
+	}
+	if err := validateDBURL(c.DB.URL); err != nil {
+		return err
+	}
+	if c.DB.MaxOpenConns < 1 {
+		return eris.Errorf("db.max_open_conns: %d is invalid; must be at least 1", c.DB.MaxOpenConns)
+	}
+	if c.DB.MaxIdleConns < 0 || c.DB.MaxIdleConns > c.DB.MaxOpenConns {
+		return eris.Errorf("db.max_idle_conns: %d is invalid; allowed range is 0..%d", c.DB.MaxIdleConns, c.DB.MaxOpenConns)
+	}
+
+	return nil
+}
+
+// validateDBURL checks the shape of the connection string without echoing it:
+// the URL can contain a password, so an error describes the problem instead of
+// the value.
+func validateDBURL(raw string) error {
+	if raw == "" {
+		return eris.New("db.url: must not be empty")
+	}
+
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return eris.New("db.url: must be a valid postgres:// or postgresql:// URL")
+	}
+	if parsed.Scheme != "postgres" && parsed.Scheme != "postgresql" {
+		return eris.Errorf("db.url: scheme %q is invalid; accepted schemes: postgres, postgresql", parsed.Scheme)
+	}
+	if parsed.Host == "" {
+		return eris.New("db.url: must include a host")
+	}
+	if strings.TrimPrefix(parsed.Path, "/") == "" {
+		return eris.New("db.url: must include a database name")
+	}
+
+	return nil
 }
 
 // loadFile decodes the YAML file into cfg. Unknown keys are rejected, because a
@@ -127,16 +193,23 @@ func loadFile(path string, cfg *Config) error {
 // envBinding connects one environment variable to one config field, so the
 // overlay stays a readable table instead of reflection.
 type envBinding struct {
-	name    string
-	field   string
-	allowed []string
-	set     func(*Config, string)
+	name  string
+	apply func(*Config, string) error
 }
 
 var envBindings = []envBinding{
-	{name: envAppEnv, field: "app.env", allowed: appEnvs, set: func(c *Config, value string) { c.App.Env = value }},
-	{name: envLogLevel, field: "log.level", allowed: logLevels, set: func(c *Config, value string) { c.Log.Level = value }},
-	{name: envLogFormat, field: "log.format", allowed: logFormats, set: func(c *Config, value string) { c.Log.Format = value }},
+	{name: envAppEnv, apply: setEnum("app.env", appEnvs, func(c *Config) *string { return &c.App.Env })},
+	{name: envLogLevel, apply: setEnum("log.level", logLevels, func(c *Config) *string { return &c.Log.Level })},
+	{name: envLogFormat, apply: setEnum("log.format", logFormats, func(c *Config) *string { return &c.Log.Format })},
+	{name: envDBURL, apply: func(c *Config, value string) error {
+		if err := validateDBURL(value); err != nil {
+			return err
+		}
+		c.DB.URL = value
+		return nil
+	}},
+	{name: envDBMaxOpenConns, apply: setInt("db.max_open_conns", func(c *Config) *int { return &c.DB.MaxOpenConns })},
+	{name: envDBMaxIdleConns, apply: setInt("db.max_idle_conns", func(c *Config) *int { return &c.DB.MaxIdleConns })},
 }
 
 // applyEnv overlays every documented variable that is present. A variable set
@@ -148,13 +221,37 @@ func applyEnv(cfg *Config) error {
 		if !ok {
 			continue
 		}
-		if err := checkAllowed(binding.field, value, binding.allowed); err != nil {
+		if err := binding.apply(cfg, value); err != nil {
 			return eris.Wrapf(err, "environment variable %s", binding.name)
 		}
-		binding.set(cfg, value)
 	}
 
 	return nil
+}
+
+// setEnum returns an overlay step that validates value against allowed and then
+// stores it in the field returned by target.
+func setEnum(field string, allowed []string, target func(*Config) *string) func(*Config, string) error {
+	return func(cfg *Config, value string) error {
+		if err := checkAllowed(field, value, allowed); err != nil {
+			return err
+		}
+		*target(cfg) = value
+		return nil
+	}
+}
+
+// setInt returns an overlay step that parses an integer and stores it. Range
+// checks stay in Validate, so YAML and environment values follow one rule.
+func setInt(field string, target func(*Config) *int) func(*Config, string) error {
+	return func(cfg *Config, value string) error {
+		n, err := strconv.Atoi(value)
+		if err != nil {
+			return eris.Errorf("%s: %q is not a number", field, value)
+		}
+		*target(cfg) = n
+		return nil
+	}
 }
 
 // checkAllowed returns an error that names the field, the rejected value and

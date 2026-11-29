@@ -1,6 +1,7 @@
 # The default database URL matches the compose instance started with
-# `make up` from the repo root. Override it with DATABASE_URL when needed.
-DATABASE_URL ?= postgres://news_scraper:news_scraper@localhost:5433/market_intel?sslmode=disable
+# `make up` from the repo root. The app and the goose targets share this
+# variable; override it when the database is not the local compose instance.
+NEWS_SCRAPER_DB_URL ?= postgres://news_scraper:news_scraper@localhost:5433/market_intel?sslmode=disable
 
 GOOSE := go tool goose
 MIGRATIONS_DIR := migrations
@@ -33,7 +34,7 @@ migrate-create:
 	$(GOOSE) -dir $(MIGRATIONS_DIR) create -s "$(MIGRATION_NAME)" sql
 
 migrate-up:
-	$(GOOSE) -dir $(MIGRATIONS_DIR) postgres "$(DATABASE_URL)" up
+	$(GOOSE) -dir $(MIGRATIONS_DIR) postgres "$(NEWS_SCRAPER_DB_URL)" up
 
 migrate-down:
-	$(GOOSE) -dir $(MIGRATIONS_DIR) postgres "$(DATABASE_URL)" down
+	$(GOOSE) -dir $(MIGRATIONS_DIR) postgres "$(NEWS_SCRAPER_DB_URL)" down

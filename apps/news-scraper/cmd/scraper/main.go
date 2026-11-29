@@ -11,6 +11,7 @@ import (
 
 	"github.com/philipnathan/market-intel/apps/news-scraper/internal/app"
 	"github.com/philipnathan/market-intel/apps/news-scraper/internal/infra/config"
+	"github.com/philipnathan/market-intel/apps/news-scraper/internal/infra/database"
 	"github.com/philipnathan/market-intel/apps/news-scraper/internal/infra/log"
 )
 
@@ -41,6 +42,26 @@ func run(args []string, stderr io.Writer) int {
 	logger := log.New(cfg.Log.Level, cfg.Log.Format, stderr)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	db, err := database.Open(ctx, database.Options{
+		DSN:          cfg.DB.URL,
+		MaxOpenConns: cfg.DB.MaxOpenConns,
+		MaxIdleConns: cfg.DB.MaxIdleConns,
+	}, logger)
+	if err != nil {
+		log.Err(logger, "open database", err)
+		return 1
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			log.Err(logger, "close database", err)
+		}
+	}()
+
+	logger.Info("database connected",
+		"max_open_conns", cfg.DB.MaxOpenConns,
+		"max_idle_conns", cfg.DB.MaxIdleConns,
+	)
 
 	if err := app.New(cfg, logger).Run(ctx); err != nil {
 		log.Err(logger, "run news scraper", err)
