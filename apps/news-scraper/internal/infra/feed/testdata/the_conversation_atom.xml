@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Synthetic fixture written for the parser tests. The shape follows an Atom
+     feed with an HTML content element and a non-UTC offset. -->
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Sample Conversation</title>
+  <id>tag:sample.example,2026:/example</id>
+  <updated>2026-10-21T00:00:00Z</updated>
+  <entry>
+    <title>Sample analysis piece</title>
+    <link href="https://theconversation.example/sample-analysis-piece-3003"/>
+    <id>tag:theconversation.example,2026:3003</id>
+    <author><name>Sample Scholar</name></author>
+    <summary>Sample summary of the analysis.</summary>
+    <content type="html">&lt;p&gt;Sample body with &lt;strong&gt;markup&lt;/strong&gt;.&lt;/p&gt;</content>
+    <published>2026-10-20T09:28:00+02:00</published>
+    <updated>2026-10-21T00:00:00Z</updated>
+  </entry>
+</feed>

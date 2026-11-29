@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic fixture written for the parser tests. It mimics the shape of the
+     publisher's feed without containing any real article. -->
+<rss version="2.0"
+     xmlns:content="http://purl.org/rss/1.0/modules/content/"
+     xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>ANTARA Contoh</title>
+    <link>https://www.antaranews.com/</link>
+    <description>Fixture sintetis untuk pengujian parser.</description>
+    <language>id</language>
+    <item>
+      <title>Contoh berita terkini</title>
+      <link>https://www.antaranews.com/berita/1001/contoh-berita-terkini/?utm_source=rss&amp;utm_medium=feed#komentar</link>
+      <guid isPermaLink="false">antara-1001</guid>
+      <dc:creator>Redaksi Contoh</dc:creator>
+      <description><![CDATA[Ringkasan contoh berita pertama.]]></description>
+      <content:encoded><![CDATA[<p>Isi penuh contoh berita pertama.</p>]]></content:encoded>
+      <pubDate>Tue, 20 Oct 2026 14:28:00 +0700</pubDate>
+    </item>
+    <item>
+      <title>Contoh berita ekonomi</title>
+      <link>https://www.antaranews.com/berita/1002/contoh-berita-ekonomi/</link>
+      <guid isPermaLink="false">antara-1002</guid>
+      <description><![CDATA[Ringkasan contoh berita kedua.]]></description>
+      <pubDate>Tue, 20 Oct 2026 08:00:00 +0700</pubDate>
+    </item>
+  </channel>
+</rss>

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic fixture for the parser tests: a missing date, HTML entities, an
+     item without a link and an item whose link cannot be normalized. -->
+<rss version="2.0">
+  <channel>
+    <title>Edge cases</title>
+    <link>https://example.test/</link>
+    <description>Synthetic fixture for parser tests.</description>
+    <item>
+      <title>No date</title>
+      <link>https://example.test/no-date</link>
+    </item>
+    <item>
+      <title>Entities</title>
+      <link>https://example.test/entities</link>
+      <description>Tom &amp; Jerry&#39;s &quot;show&quot;</description>
+    </item>
+    <item>
+      <title>No link</title>
+      <description>This item has no link and must be dropped.</description>
+    </item>
+    <item>
+      <title>Invalid link</title>
+      <link>/relative/path</link>
+    </item>
+    <item>
+      <title>With guid</title>
+      <link>https://example.test/with-guid</link>
+      <guid>guid-5</guid>
+    </item>
+  </channel>
+</rss>

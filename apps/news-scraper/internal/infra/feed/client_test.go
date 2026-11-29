@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -339,5 +341,59 @@ func TestDisplayURLHidesCredentials(t *testing.T) {
 
 	if got := displayURL("https://user:secret@feed.example/rss.xml?x=1"); strings.Contains(got, "secret") {
 		t.Fatalf("displayURL() = %q, want the credentials removed", got)
+	}
+}
+
+func TestFetchAndParseFixtureThenNotModified(t *testing.T) {
+	t.Parallel()
+
+	data, err := os.ReadFile(filepath.Join("testdata", "antara_rss.xml"))
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+
+	const etag = `"fixture-1"`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Content-Type", "application/rss+xml")
+		_, _ = w.Write(data)
+	}))
+	defer server.Close()
+
+	client := New(Options{Timeout: testTimeout, MaxBodyBytes: 1 << 20})
+	ctx := context.Background()
+
+	first, err := client.Fetch(ctx, Request{URL: server.URL})
+	if err != nil {
+		t.Fatalf("first Fetch() returned error: %v", err)
+	}
+	if first.ETag != etag {
+		t.Fatalf("ETag = %q, want %q", first.ETag, etag)
+	}
+
+	items, err := Parse(server.URL, first.Body)
+	if err != nil {
+		t.Fatalf("Parse() returned error: %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("parsed %d items, want 2", len(items))
+	}
+
+	second, err := client.Fetch(ctx, Request{URL: server.URL, ETag: first.ETag})
+	if err != nil {
+		t.Fatalf("second Fetch() returned error: %v", err)
+	}
+	if !second.NotModified {
+		t.Fatal("second fetch was not modified, want NotModified")
+	}
+	if len(second.Body) != 0 {
+		t.Fatalf("second body = %d bytes, want none", len(second.Body))
+	}
+	if second.ETag != etag {
+		t.Fatalf("stored ETag = %q, want %q", second.ETag, etag)
 	}
 }

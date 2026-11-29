@@ -1,6 +1,8 @@
 package feed
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -314,4 +316,130 @@ func TestItemAuthorFallsBackToTheLegacyField(t *testing.T) {
 func newTime(year int, month time.Month, day, hour, minute int) *time.Time {
 	value := time.Date(year, month, day, hour, minute, 0, 0, time.UTC)
 	return &value
+}
+
+func TestParseFixtures(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name          string
+		file          string
+		wantItems     int
+		wantTitle     string
+		wantLink      string
+		wantCanonical string
+		wantAuthor    string
+		wantSummary   string
+		wantContent   string
+		wantPublished *time.Time
+	}{
+		{
+			name:          "antara rss",
+			file:          "antara_rss.xml",
+			wantItems:     2,
+			wantTitle:     "Contoh berita terkini",
+			wantLink:      "https://www.antaranews.com/berita/1001/contoh-berita-terkini/?utm_source=rss&utm_medium=feed#komentar",
+			wantCanonical: "https://www.antaranews.com/berita/1001/contoh-berita-terkini",
+			wantAuthor:    "Redaksi Contoh",
+			wantSummary:   "Ringkasan contoh berita pertama.",
+			wantContent:   "<p>Isi penuh contoh berita pertama.</p>",
+			wantPublished: newTime(2026, 10, 20, 7, 28),
+		},
+		{
+			name:          "global voices rss",
+			file:          "global_voices_rss.xml",
+			wantItems:     1,
+			wantTitle:     "Sample community story",
+			wantLink:      "https://globalvoices.example/2026/10/20/sample-community-story/",
+			wantCanonical: "https://globalvoices.example/2026/10/20/sample-community-story",
+			wantAuthor:    "Sample Author",
+			wantSummary:   "Sample summary for the community story.",
+			wantContent:   "<p>Sample body text.</p>",
+			wantPublished: newTime(2026, 10, 20, 7, 28),
+		},
+		{
+			name:          "the conversation atom",
+			file:          "the_conversation_atom.xml",
+			wantItems:     1,
+			wantTitle:     "Sample analysis piece",
+			wantLink:      "https://theconversation.example/sample-analysis-piece-3003",
+			wantCanonical: "https://theconversation.example/sample-analysis-piece-3003",
+			wantAuthor:    "Sample Scholar",
+			wantSummary:   "Sample summary of the analysis.",
+			wantContent:   "<p>Sample body with <strong>markup</strong>.</p>",
+			wantPublished: newTime(2026, 10, 20, 7, 28),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			data, err := os.ReadFile(filepath.Join("testdata", tt.file))
+			if err != nil {
+				t.Fatalf("read fixture: %v", err)
+			}
+
+			items, err := Parse("https://example.test/feed", data)
+			if err != nil {
+				t.Fatalf("Parse() returned error: %v", err)
+			}
+			if len(items) != tt.wantItems {
+				t.Fatalf("parsed %d items, want %d", len(items), tt.wantItems)
+			}
+
+			first := items[0]
+			if first.Title != tt.wantTitle || first.URL != tt.wantLink {
+				t.Fatalf("title/link = %q / %q, want %q / %q", first.Title, first.URL, tt.wantTitle, tt.wantLink)
+			}
+			if first.CanonicalURL != tt.wantCanonical {
+				t.Fatalf("CanonicalURL = %q, want %q", first.CanonicalURL, tt.wantCanonical)
+			}
+			if first.Author != tt.wantAuthor || first.Summary != tt.wantSummary {
+				t.Fatalf("author/summary = %q / %q, want %q / %q", first.Author, first.Summary, tt.wantAuthor, tt.wantSummary)
+			}
+			if first.Content != tt.wantContent {
+				t.Fatalf("Content = %q, want %q", first.Content, tt.wantContent)
+			}
+			if tt.wantPublished == nil {
+				if first.PublishedAt != nil {
+					t.Fatalf("PublishedAt = %v, want nil", first.PublishedAt)
+				}
+				return
+			}
+			if first.PublishedAt == nil || !first.PublishedAt.Equal(*tt.wantPublished) || first.PublishedAt.Location() != time.UTC {
+				t.Fatalf("PublishedAt = %v, want %v in UTC", first.PublishedAt, tt.wantPublished)
+			}
+		})
+	}
+}
+
+func TestParseEdgeCaseFixture(t *testing.T) {
+	t.Parallel()
+
+	data, err := os.ReadFile(filepath.Join("testdata", "edge_cases.xml"))
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+
+	items, err := Parse("https://example.test/feed", data)
+	if err != nil {
+		t.Fatalf("Parse() returned error: %v", err)
+	}
+	if len(items) != 4 {
+		t.Fatalf("parsed %d items, want 4: %+v", len(items), items)
+	}
+
+	if items[0].Title != "No date" || items[0].PublishedAt != nil {
+		t.Fatalf("first item = %+v, want a missing date to stay nil", items[0])
+	}
+	if items[1].Summary != `Tom & Jerry's "show"` {
+		t.Fatalf("summary = %q, want the decoded entities", items[1].Summary)
+	}
+	if items[2].Title != "Invalid link" || items[2].CanonicalURL != "" {
+		t.Fatalf("third item = %+v, want it kept with an empty canonical URL", items[2])
+	}
+	if items[3].GUID != "guid-5" {
+		t.Fatalf("GUID = %q, want guid-5", items[3].GUID)
+	}
 }
