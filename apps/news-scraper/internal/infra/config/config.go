@@ -27,7 +27,6 @@ const (
 	envDBMaxIdleConns = "NEWS_SCRAPER_DB_MAX_IDLE_CONNS"
 	envFeedTimeout    = "NEWS_SCRAPER_FEED_TIMEOUT"
 	envFeedMaxBytes   = "NEWS_SCRAPER_FEED_MAX_BODY_BYTES"
-	envSourcesFile    = "NEWS_SCRAPER_SOURCES_FILE"
 )
 
 const (
@@ -48,10 +47,6 @@ const (
 	defaultFeedTimeout  = 15 * time.Second
 	defaultFeedMaxBytes = 2 * 1024 * 1024
 	minFeedMaxBytes     = 1024
-
-	// The sources file lives in the app folder. It is read relative to the
-	// working directory, which is the app folder for `make run`.
-	defaultSourcesFile = "configs/sources.yaml"
 )
 
 var (
@@ -62,11 +57,10 @@ var (
 
 // Config is the complete configuration of the crawler.
 type Config struct {
-	App     AppConfig
-	Log     LogConfig
-	DB      DBConfig
-	Feed    FeedConfig
-	Sources SourcesConfig
+	App  AppConfig
+	Log  LogConfig
+	DB   DBConfig
+	Feed FeedConfig
 }
 
 // AppConfig describes the running application.
@@ -117,7 +111,6 @@ func Default() Config {
 			Timeout:      defaultFeedTimeout,
 			MaxBodyBytes: defaultFeedMaxBytes,
 		},
-		Sources: SourcesConfig{File: defaultSourcesFile},
 	}
 }
 
@@ -130,12 +123,6 @@ func Load() (Config, error) {
 	if err := applyEnv(&cfg); err != nil {
 		return Config{}, err
 	}
-
-	items, err := loadSources(cfg.Sources.File)
-	if err != nil {
-		return Config{}, err
-	}
-	cfg.Sources.Items = items
 
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
@@ -171,10 +158,6 @@ func (c Config) Validate() error {
 	if c.Feed.MaxBodyBytes < minFeedMaxBytes {
 		return eris.Errorf("feed.max_body_bytes: %d is invalid; must be at least %d", c.Feed.MaxBodyBytes, minFeedMaxBytes)
 	}
-	if err := validateSources(c.Sources.Items); err != nil {
-		return err
-	}
-
 	return nil
 }
 
@@ -225,7 +208,6 @@ var envBindings = []envBinding{
 	{name: envDBMaxIdleConns, apply: setInt("db.max_idle_conns", func(c *Config) *int { return &c.DB.MaxIdleConns })},
 	{name: envFeedTimeout, apply: setDuration("feed.timeout", func(c *Config) *time.Duration { return &c.Feed.Timeout })},
 	{name: envFeedMaxBytes, apply: setInt64("feed.max_body_bytes", func(c *Config) *int64 { return &c.Feed.MaxBodyBytes })},
-	{name: envSourcesFile, apply: setString(func(c *Config) *string { return &c.Sources.File })},
 }
 
 // applyEnv overlays every documented variable that is present. A variable set
@@ -291,15 +273,6 @@ func setDuration(field string, target func(*Config) *time.Duration) func(*Config
 			return eris.Errorf("%s: %q is not a duration such as \"15s\"", field, value)
 		}
 		*target(cfg) = parsed
-		return nil
-	}
-}
-
-// setString stores a value as written. Empty values are rejected by Validate,
-// where the field name is known.
-func setString(target func(*Config) *string) func(*Config, string) error {
-	return func(cfg *Config, value string) error {
-		*target(cfg) = value
 		return nil
 	}
 }

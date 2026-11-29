@@ -1,15 +1,12 @@
 package config_test
 
 import (
-	"fmt"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/philipnathan/market-intel/apps/news-scraper/internal/domain"
 	"github.com/philipnathan/market-intel/apps/news-scraper/internal/infra/config"
 )
 
@@ -24,7 +21,6 @@ var envNames = []string{
 	"NEWS_SCRAPER_DB_MAX_IDLE_CONNS",
 	"NEWS_SCRAPER_FEED_TIMEOUT",
 	"NEWS_SCRAPER_FEED_MAX_BODY_BYTES",
-	"NEWS_SCRAPER_SOURCES_FILE",
 }
 
 // testDBURL is a valid connection string used by tests that do not care about
@@ -55,49 +51,13 @@ func clearEnv(t *testing.T) {
 	}
 }
 
-func writeFile(t *testing.T, name, content string) string {
-	t.Helper()
-
-	path := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatalf("write %s: %v", name, err)
-	}
-
-	return path
-}
-
-// assertConfig compares whole configurations. Config holds the loaded source
-// list, so it cannot be compared with ==.
+// assertConfig compares whole configurations through reflection so a future
+// slice or map field cannot silently break the comparison.
 func assertConfig(t *testing.T, got, want config.Config) {
 	t.Helper()
 
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Load() = %+v, want %+v", got, want)
-	}
-}
-
-// sourceYAML returns one sources-file entry. Tests replace single fields to
-// keep the invalid cases focused.
-func sourceYAML(slug, name, feedURL, siteURL, language, enabled string) string {
-	return fmt.Sprintf(`  - slug: %q
-    name: %q
-    feed_url: %q
-    site_url: %q
-    language: %q
-    enabled: %s
-`, slug, name, feedURL, siteURL, language, enabled)
-}
-
-// validSource returns a source that passes validation, so a test only has to
-// change the field under test.
-func validSource(slug string) config.SourceConfig {
-	return config.SourceConfig{
-		Slug:     slug,
-		Name:     "Source " + slug,
-		FeedURL:  "https://" + slug + ".example/feed.xml",
-		SiteURL:  "https://" + slug + ".example",
-		Language: "en",
-		Enabled:  true,
 	}
 }
 
@@ -111,76 +71,10 @@ func TestLoadDefaults(t *testing.T) {
 	assertConfig(t, got, config.Default())
 }
 
-func TestLoadSourcesFile(t *testing.T) {
+func TestLoadFeedEnv(t *testing.T) {
 	clearEnv(t)
-
-	sources := writeFile(t, "sources.yaml", `sources:
-`+sourceYAML("alpha", "Alpha", "https://alpha.example/feed.xml", "https://alpha.example", "id", "true")+
-		sourceYAML("beta", "Beta", "https://beta.example/feed.xml", "", "en", "false"))
-	t.Setenv("NEWS_SCRAPER_SOURCES_FILE", sources)
-
-	got, err := config.Load()
-	if err != nil {
-		t.Fatalf("Load() returned error: %v", err)
-	}
-
-	want := []config.SourceConfig{
-		{Slug: "alpha", Name: "Alpha", FeedURL: "https://alpha.example/feed.xml", SiteURL: "https://alpha.example", Language: "id", Enabled: true},
-		{Slug: "beta", Name: "Beta", FeedURL: "https://beta.example/feed.xml", Language: "en", Enabled: false},
-	}
-	if !reflect.DeepEqual(got.Sources.Items, want) {
-		t.Fatalf("sources = %+v, want %+v", got.Sources.Items, want)
-	}
-
-	entity := got.Sources.Items[0].ToDomain()
-	wantEntity := domain.Source{
-		Slug:     "alpha",
-		Name:     "Alpha",
-		FeedURL:  "https://alpha.example/feed.xml",
-		SiteURL:  "https://alpha.example",
-		Language: "id",
-		Enabled:  true,
-	}
-	if !reflect.DeepEqual(entity, wantEntity) {
-		t.Fatalf("ToDomain() = %+v, want %+v", entity, wantEntity)
-	}
-}
-
-// TestTrackedSourcesFile keeps the file that ships with the app loadable: its
-// slugs and feed URLs must stay unique and valid as sources are added.
-func TestTrackedSourcesFile(t *testing.T) {
-	clearEnv(t)
-	t.Setenv("NEWS_SCRAPER_SOURCES_FILE", "../../../configs/sources.yaml")
-
-	got, err := config.Load()
-	if err != nil {
-		t.Fatalf("Load() of configs/sources.yaml returned error: %v", err)
-	}
-	if len(got.Sources.Items) < 12 {
-		t.Fatalf("loaded %d sources, want at least the 12 ANTARA feeds", len(got.Sources.Items))
-	}
-
-	bySlug := make(map[string]config.SourceConfig, len(got.Sources.Items))
-	for _, item := range got.Sources.Items {
-		bySlug[item.Slug] = item
-	}
-	terkini, ok := bySlug["antara-terkini"]
-	if !ok {
-		t.Fatal("configs/sources.yaml does not contain antara-terkini")
-	}
-	if terkini.FeedURL != "https://www.antaranews.com/rss/terkini.xml" || terkini.Language != "id" || !terkini.Enabled {
-		t.Fatalf("antara-terkini = %+v, want the enabled ANTARA feed in Indonesian", terkini)
-	}
-}
-
-func TestLoadFeedAndSourcesEnv(t *testing.T) {
-	clearEnv(t)
-
-	sources := writeFile(t, "sources.yaml", "sources:\n"+
-		sourceYAML("gamma", "Gamma", "https://gamma.example/feed.xml", "", "en", "true"))
 	t.Setenv("NEWS_SCRAPER_FEED_TIMEOUT", "45s")
 	t.Setenv("NEWS_SCRAPER_FEED_MAX_BODY_BYTES", "524288")
-	t.Setenv("NEWS_SCRAPER_SOURCES_FILE", sources)
 
 	got, err := config.Load()
 	if err != nil {
@@ -194,73 +88,14 @@ func TestLoadFeedAndSourcesEnv(t *testing.T) {
 	if got.Feed != wantFeed {
 		t.Fatalf("feed = %+v, want %+v", got.Feed, wantFeed)
 	}
-	if len(got.Sources.Items) != 1 || got.Sources.Items[0].Slug != "gamma" {
-		t.Fatalf("sources = %+v, want the one entry from NEWS_SCRAPER_SOURCES_FILE", got.Sources.Items)
-	}
 }
 
 func TestLoadErrors(t *testing.T) {
 	tests := []struct {
 		name    string
-		sources string
 		env     map[string]string
 		wantErr []string
 	}{
-		{
-			name: "unknown key in the sources file",
-			sources: "sources:\n  - slug: alpha\n    name: Alpha\n" +
-				"    feed_url: https://alpha.example/feed.xml\n    language: en\n    enabled: true\n    extra: 1\n",
-			wantErr: []string{"extra"},
-		},
-		{
-			name:    "malformed sources file",
-			sources: "sources: [\n",
-			wantErr: []string{"decode sources file"},
-		},
-		{
-			name:    "source without a slug",
-			sources: "sources:\n" + sourceYAML("", "Alpha", "https://alpha.example/feed.xml", "", "en", "true"),
-			wantErr: []string{"slug must not be empty"},
-		},
-		{
-			name:    "source without a name",
-			sources: "sources:\n" + sourceYAML("alpha", "", "https://alpha.example/feed.xml", "", "en", "true"),
-			wantErr: []string{"name must not be empty"},
-		},
-		{
-			name:    "source without a language",
-			sources: "sources:\n" + sourceYAML("alpha", "Alpha", "https://alpha.example/feed.xml", "", "", "true"),
-			wantErr: []string{"language must not be empty"},
-		},
-		{
-			name:    "source with an invalid feed url",
-			sources: "sources:\n" + sourceYAML("alpha", "Alpha", "not-a-url", "", "en", "true"),
-			wantErr: []string{"feed_url", "http"},
-		},
-		{
-			name:    "source with an invalid site url",
-			sources: "sources:\n" + sourceYAML("alpha", "Alpha", "https://alpha.example/feed.xml", "ftp://alpha.example", "en", "true"),
-			wantErr: []string{"site_url", "http"},
-		},
-		{
-			name: "duplicate slug",
-			sources: "sources:\n" +
-				sourceYAML("alpha", "Alpha", "https://alpha.example/feed.xml", "", "en", "true") +
-				sourceYAML("alpha", "Alpha two", "https://alpha2.example/feed.xml", "", "en", "true"),
-			wantErr: []string{"slug", "used more than once"},
-		},
-		{
-			name: "duplicate feed url",
-			sources: "sources:\n" +
-				sourceYAML("alpha", "Alpha", "https://alpha.example/feed.xml", "", "en", "true") +
-				sourceYAML("beta", "Beta", "https://alpha.example/feed.xml", "", "en", "true"),
-			wantErr: []string{"feed_url", "used more than once"},
-		},
-		{
-			name:    "missing explicit sources file",
-			env:     map[string]string{"NEWS_SCRAPER_SOURCES_FILE": "/nonexistent/sources.yaml"},
-			wantErr: []string{"read sources file"},
-		},
 		{
 			name:    "invalid env app.env",
 			env:     map[string]string{"NEWS_SCRAPER_APP_ENV": "staging"},
@@ -326,15 +161,7 @@ func TestLoadErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			clearEnv(t)
-
-			env := tt.env
-			if tt.sources != "" {
-				if env == nil {
-					env = map[string]string{}
-				}
-				env["NEWS_SCRAPER_SOURCES_FILE"] = writeFile(t, "sources.yaml", tt.sources)
-			}
-			for name, value := range env {
+			for name, value := range tt.env {
 				t.Setenv(name, value)
 			}
 
@@ -447,40 +274,6 @@ func TestValidate(t *testing.T) {
 			name:    "feed max body below the minimum",
 			prepare: func(cfg *config.Config) { cfg.Feed.MaxBodyBytes = 512 },
 			wantErr: "feed.max_body_bytes",
-		},
-		{
-			name: "duplicate source slug",
-			prepare: func(cfg *config.Config) {
-				cfg.Sources.Items = []config.SourceConfig{validSource("alpha"), validSource("alpha")}
-			},
-			wantErr: "slug",
-		},
-		{
-			name: "duplicate source feed url",
-			prepare: func(cfg *config.Config) {
-				second := validSource("beta")
-				second.FeedURL = "https://alpha.example/feed.xml"
-				cfg.Sources.Items = []config.SourceConfig{validSource("alpha"), second}
-			},
-			wantErr: "feed_url",
-		},
-		{
-			name: "source without a name",
-			prepare: func(cfg *config.Config) {
-				broken := validSource("alpha")
-				broken.Name = ""
-				cfg.Sources.Items = []config.SourceConfig{broken}
-			},
-			wantErr: "name",
-		},
-		{
-			name: "source with a relative feed url",
-			prepare: func(cfg *config.Config) {
-				broken := validSource("alpha")
-				broken.FeedURL = "/feed.xml"
-				cfg.Sources.Items = []config.SourceConfig{broken}
-			},
-			wantErr: "feed_url",
 		},
 	}
 
