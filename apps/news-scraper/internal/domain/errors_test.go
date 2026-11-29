@@ -17,6 +17,7 @@ func TestSentinelMessagesAndWrapping(t *testing.T) {
 		{name: "not found", err: domain.ErrNotFound, want: "not found"},
 		{name: "already exists", err: domain.ErrAlreadyExists, want: "already exists"},
 		{name: "invalid url", err: domain.ErrInvalidURL, want: "invalid url"},
+		{name: "response too large", err: domain.ErrResponseTooLarge, want: "response too large"},
 	}
 
 	for _, tt := range tests {

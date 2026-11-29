@@ -9,4 +9,7 @@ var (
 	ErrAlreadyExists = eris.New("already exists")
 	// ErrInvalidURL reports that a URL cannot be used as an article or feed URL.
 	ErrInvalidURL = eris.New("invalid url")
+	// ErrResponseTooLarge reports that an HTTP response exceeded the configured
+	// size limit. The body is not parsed.
+	ErrResponseTooLarge = eris.New("response too large")
 )
