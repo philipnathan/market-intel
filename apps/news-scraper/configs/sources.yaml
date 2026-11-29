@@ -1,0 +1,91 @@
+# Feeds the crawler fetches. Adding a standard RSS or Atom feed needs no code
+# change: add an entry, keep slug and feed_url unique, and make sure the
+# publisher's terms allow fetching the feed.
+#
+# enabled: false keeps an entry configured but out of every crawl. A missing
+# enabled key counts as false.
+
+sources:
+  - slug: antara-terkini
+    name: ANTARA Terkini
+    feed_url: https://www.antaranews.com/rss/terkini.xml
+    site_url: https://www.antaranews.com
+    language: id
+    enabled: true
+
+  - slug: antara-top-news
+    name: ANTARA Top News
+    feed_url: https://www.antaranews.com/rss/top-news.xml
+    site_url: https://www.antaranews.com
+    language: id
+    enabled: true
+
+  - slug: antara-politik
+    name: ANTARA Politik
+    feed_url: https://www.antaranews.com/rss/politik.xml
+    site_url: https://www.antaranews.com
+    language: id
+    enabled: true
+
+  - slug: antara-hukum
+    name: ANTARA Hukum
+    feed_url: https://www.antaranews.com/rss/hukum.xml
+    site_url: https://www.antaranews.com
+    language: id
+    enabled: true
+
+  - slug: antara-ekonomi
+    name: ANTARA Ekonomi
+    feed_url: https://www.antaranews.com/rss/ekonomi.xml
+    site_url: https://www.antaranews.com
+    language: id
+    enabled: true
+
+  - slug: antara-ekonomi-finansial
+    name: ANTARA Ekonomi Finansial
+    feed_url: https://www.antaranews.com/rss/ekonomi-finansial.xml
+    site_url: https://www.antaranews.com
+    language: id
+    enabled: true
+
+  - slug: antara-ekonomi-bisnis
+    name: ANTARA Ekonomi Bisnis
+    feed_url: https://www.antaranews.com/rss/ekonomi-bisnis.xml
+    site_url: https://www.antaranews.com
+    language: id
+    enabled: true
+
+  - slug: antara-ekonomi-bursa
+    name: ANTARA Ekonomi Bursa
+    feed_url: https://www.antaranews.com/rss/ekonomi-bursa.xml
+    site_url: https://www.antaranews.com
+    language: id
+    enabled: true
+
+  - slug: antara-dunia
+    name: ANTARA Dunia
+    feed_url: https://www.antaranews.com/rss/dunia.xml
+    site_url: https://www.antaranews.com
+    language: id
+    enabled: true
+
+  - slug: antara-dunia-asean
+    name: ANTARA Dunia ASEAN
+    feed_url: https://www.antaranews.com/rss/dunia-asean.xml
+    site_url: https://www.antaranews.com
+    language: id
+    enabled: true
+
+  - slug: antara-dunia-internasional
+    name: ANTARA Dunia Internasional
+    feed_url: https://www.antaranews.com/rss/dunia-internasional.xml
+    site_url: https://www.antaranews.com
+    language: id
+    enabled: true
+
+  - slug: antara-dunia-internasional-corner
+    name: ANTARA Dunia Internasional Corner
+    feed_url: https://www.antaranews.com/rss/dunia-internasional-corner.xml
+    site_url: https://www.antaranews.com
+    language: id
+    enabled: true

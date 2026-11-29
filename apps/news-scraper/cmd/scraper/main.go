@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"os"
 	"os/signal"
@@ -19,21 +20,32 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stderr))
 }
 
-// run parses the flags, loads the configuration and runs the app until a signal
-// cancels the context. It returns the process exit code: 0 for a clean stop or
-// help, 1 for a runtime error and 2 for a usage error.
+// run loads the configuration, opens the database and runs the app until a
+// signal cancels the context. It returns the process exit code: 0 for a clean
+// stop or help, 1 for a runtime error and 2 for a usage error.
+//
+// The crawler takes no flags; it is configured with NEWS_SCRAPER_* variables.
+// The flag set exists so a removed flag or a stray argument is reported instead
+// of silently changing how the app is configured.
 func run(args []string, stderr io.Writer) int {
 	flags := flag.NewFlagSet("news-scraper", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	configPath := flags.String("config", "", "path to the YAML config file")
+	flags.Usage = func() {
+		_, _ = fmt.Fprintln(flags.Output(), "usage: news-scraper")
+		_, _ = fmt.Fprintln(flags.Output(), "configuration is read from NEWS_SCRAPER_* environment variables")
+	}
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
 	}
+	if flags.NArg() > 0 {
+		_, _ = fmt.Fprintf(stderr, "unexpected arguments: %v\n", flags.Args())
+		return 2
+	}
 
-	cfg, err := config.Load(*configPath)
+	cfg, err := config.Load()
 	if err != nil {
 		log.Err(log.Bootstrap(stderr), "load config", err)
 		return 1

@@ -7,6 +7,7 @@ coverage.out
 # Built binaries stay out of the repository; they are reproducible from source.
 /apps/news-scraper/scraper
 
-# Local configuration: only the documented example is tracked.
+# Local configuration: only the documented examples are tracked.
 /apps/news-scraper/configs/*.yaml
 !/apps/news-scraper/configs/config.example.yaml
+!/apps/news-scraper/configs/sources.yaml

@@ -8,27 +8,26 @@
 package config
 
 import (
-	"bytes"
-	"errors"
-	"io"
 	"net/url"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/rotisserie/eris"
-	"gopkg.in/yaml.v3"
 )
 
 const (
-	envConfigPath     = "NEWS_SCRAPER_CONFIG"
 	envAppEnv         = "NEWS_SCRAPER_APP_ENV"
 	envLogLevel       = "NEWS_SCRAPER_LOG_LEVEL"
 	envLogFormat      = "NEWS_SCRAPER_LOG_FORMAT"
 	envDBURL          = "NEWS_SCRAPER_DB_URL"
 	envDBMaxOpenConns = "NEWS_SCRAPER_DB_MAX_OPEN_CONNS"
 	envDBMaxIdleConns = "NEWS_SCRAPER_DB_MAX_IDLE_CONNS"
+	envFeedTimeout    = "NEWS_SCRAPER_FEED_TIMEOUT"
+	envFeedMaxBytes   = "NEWS_SCRAPER_FEED_MAX_BODY_BYTES"
+	envSourcesFile    = "NEWS_SCRAPER_SOURCES_FILE"
 )
 
 const (
@@ -42,6 +41,17 @@ const (
 	defaultDBURL          = "postgres://news_scraper:news_scraper@localhost:5433/market_intel?sslmode=disable"
 	defaultDBMaxOpenConns = 10
 	defaultDBMaxIdleConns = 5
+
+	// Feed defaults are deliberately conservative: a feed that takes longer than
+	// 15 seconds or is larger than 2 MiB is treated as a failure instead of
+	// holding a worker or growing memory without bound.
+	defaultFeedTimeout  = 15 * time.Second
+	defaultFeedMaxBytes = 2 * 1024 * 1024
+	minFeedMaxBytes     = 1024
+
+	// The sources file lives in the app folder. It is read relative to the
+	// working directory, which is the app folder for `make run`.
+	defaultSourcesFile = "configs/sources.yaml"
 )
 
 var (
@@ -52,37 +62,48 @@ var (
 
 // Config is the complete configuration of the crawler.
 type Config struct {
-	App AppConfig `yaml:"app"`
-	Log LogConfig `yaml:"log"`
-	DB  DBConfig  `yaml:"db"`
+	App     AppConfig
+	Log     LogConfig
+	DB      DBConfig
+	Feed    FeedConfig
+	Sources SourcesConfig
 }
 
 // AppConfig describes the running application.
 type AppConfig struct {
 	// Env is the deployment environment: development, test or production.
-	Env string `yaml:"env"`
+	Env string
 }
 
 // LogConfig describes the structured logger.
 type LogConfig struct {
 	// Level is the minimum level that is written: debug, info, warn or error.
-	Level string `yaml:"level"`
+	Level string
 	// Format is the output encoding: json or text.
-	Format string `yaml:"format"`
+	Format string
 }
 
 // DBConfig describes the PostgreSQL connection pool.
 type DBConfig struct {
 	// URL is the PostgreSQL connection string.
-	URL string `yaml:"url"`
+	URL string
 	// MaxOpenConns is the maximum number of open connections in the pool.
-	MaxOpenConns int `yaml:"max_open_conns"`
+	MaxOpenConns int
 	// MaxIdleConns is the maximum number of idle connections kept in the pool.
-	MaxIdleConns int `yaml:"max_idle_conns"`
+	MaxIdleConns int
 }
 
-// Default returns the configuration used when no file and no environment
-// variable is present.
+// FeedConfig describes how feeds are fetched.
+type FeedConfig struct {
+	// Timeout is the whole request budget: connect, headers and body.
+	Timeout time.Duration
+	// MaxBodyBytes caps how much of a feed response is read. A larger response is
+	// an error rather than a partial parse.
+	MaxBodyBytes int64
+}
+
+// Default returns the configuration used when no environment variable is
+// present.
 func Default() Config {
 	return Config{
 		App: AppConfig{Env: defaultAppEnv},
@@ -92,26 +113,30 @@ func Default() Config {
 			MaxOpenConns: defaultDBMaxOpenConns,
 			MaxIdleConns: defaultDBMaxIdleConns,
 		},
+		Feed: FeedConfig{
+			Timeout:      defaultFeedTimeout,
+			MaxBodyBytes: defaultFeedMaxBytes,
+		},
+		Sources: SourcesConfig{File: defaultSourcesFile},
 	}
 }
 
-// Load builds a Config from defaults, the YAML file at path and the
-// environment. An empty path falls back to NEWS_SCRAPER_CONFIG; when that is
-// empty too, no file is read and the defaults stay in place.
-func Load(path string) (Config, error) {
+// Load builds a Config from the built-in defaults and the environment. Every
+// value can be set with a documented NEWS_SCRAPER_* variable; nothing is read
+// from a file except the source list that the configuration points at.
+func Load() (Config, error) {
 	cfg := Default()
 
-	if path == "" {
-		path = os.Getenv(envConfigPath)
-	}
-	if path != "" {
-		if err := loadFile(path, &cfg); err != nil {
-			return Config{}, err
-		}
-	}
 	if err := applyEnv(&cfg); err != nil {
 		return Config{}, err
 	}
+
+	items, err := loadSources(cfg.Sources.File)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.Sources.Items = items
+
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}
@@ -120,7 +145,7 @@ func Load(path string) (Config, error) {
 }
 
 // Validate reports the first value that is not allowed, naming the field so a
-// typo in the YAML file is easy to find.
+// typo in an environment variable is easy to find.
 func (c Config) Validate() error {
 	if err := checkAllowed("app.env", c.App.Env, appEnvs); err != nil {
 		return err
@@ -139,6 +164,15 @@ func (c Config) Validate() error {
 	}
 	if c.DB.MaxIdleConns < 0 || c.DB.MaxIdleConns > c.DB.MaxOpenConns {
 		return eris.Errorf("db.max_idle_conns: %d is invalid; allowed range is 0..%d", c.DB.MaxIdleConns, c.DB.MaxOpenConns)
+	}
+	if c.Feed.Timeout <= 0 {
+		return eris.Errorf("feed.timeout: %s is invalid; must be positive", c.Feed.Timeout)
+	}
+	if c.Feed.MaxBodyBytes < minFeedMaxBytes {
+		return eris.Errorf("feed.max_body_bytes: %d is invalid; must be at least %d", c.Feed.MaxBodyBytes, minFeedMaxBytes)
+	}
+	if err := validateSources(c.Sources.Items); err != nil {
+		return err
 	}
 
 	return nil
@@ -169,27 +203,6 @@ func validateDBURL(raw string) error {
 	return nil
 }
 
-// loadFile decodes the YAML file into cfg. Unknown keys are rejected, because a
-// misspelled key would otherwise be ignored and the default would silently win.
-// An empty file leaves the defaults untouched.
-func loadFile(path string, cfg *Config) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return eris.Wrapf(err, "read config file %q", path)
-	}
-
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(cfg); err != nil {
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		return eris.Wrapf(err, "decode config file %q", path)
-	}
-
-	return nil
-}
-
 // envBinding connects one environment variable to one config field, so the
 // overlay stays a readable table instead of reflection.
 type envBinding struct {
@@ -210,6 +223,9 @@ var envBindings = []envBinding{
 	}},
 	{name: envDBMaxOpenConns, apply: setInt("db.max_open_conns", func(c *Config) *int { return &c.DB.MaxOpenConns })},
 	{name: envDBMaxIdleConns, apply: setInt("db.max_idle_conns", func(c *Config) *int { return &c.DB.MaxIdleConns })},
+	{name: envFeedTimeout, apply: setDuration("feed.timeout", func(c *Config) *time.Duration { return &c.Feed.Timeout })},
+	{name: envFeedMaxBytes, apply: setInt64("feed.max_body_bytes", func(c *Config) *int64 { return &c.Feed.MaxBodyBytes })},
+	{name: envSourcesFile, apply: setString(func(c *Config) *string { return &c.Sources.File })},
 }
 
 // applyEnv overlays every documented variable that is present. A variable set
@@ -250,6 +266,40 @@ func setInt(field string, target func(*Config) *int) func(*Config, string) error
 			return eris.Errorf("%s: %q is not a number", field, value)
 		}
 		*target(cfg) = n
+		return nil
+	}
+}
+
+// setInt64 is the same overlay step for a field wider than int.
+func setInt64(field string, target func(*Config) *int64) func(*Config, string) error {
+	return func(cfg *Config, value string) error {
+		n, err := strconv.ParseInt(value, 10, 64)
+		if err != nil {
+			return eris.Errorf("%s: %q is not a number", field, value)
+		}
+		*target(cfg) = n
+		return nil
+	}
+}
+
+// setDuration parses a duration in the form time.ParseDuration accepts, such as
+// "15s" or "2m".
+func setDuration(field string, target func(*Config) *time.Duration) func(*Config, string) error {
+	return func(cfg *Config, value string) error {
+		parsed, err := time.ParseDuration(value)
+		if err != nil {
+			return eris.Errorf("%s: %q is not a duration such as \"15s\"", field, value)
+		}
+		*target(cfg) = parsed
+		return nil
+	}
+}
+
+// setString stores a value as written. Empty values are rejected by Validate,
+// where the field name is known.
+func setString(target func(*Config) *string) func(*Config, string) error {
+	return func(cfg *Config, value string) error {
+		*target(cfg) = value
 		return nil
 	}
 }
