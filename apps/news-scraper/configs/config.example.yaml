@@ -1,0 +1,15 @@
+# Example configuration for the news crawler. Every key is optional: the values
+# below are the built-in defaults. Environment variables win over this file.
+app:
+  # Deployment environment: development, test or production.
+  # Environment variable: NEWS_SCRAPER_APP_ENV
+  env: development
+
+log:
+  # Minimum level that is written: debug, info, warn or error.
+  # Environment variable: NEWS_SCRAPER_LOG_LEVEL
+  level: info
+
+  # Output encoding: json or text.
+  # Environment variable: NEWS_SCRAPER_LOG_FORMAT
+  format: json
