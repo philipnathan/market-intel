@@ -1,0 +1,54 @@
+name: news-scraper
+
+on:
+  push:
+    paths:
+      - "apps/news-scraper/**"
+  pull_request:
+    paths:
+      - "apps/news-scraper/**"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: apps/news-scraper
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/news-scraper/go.mod
+          cache-dependency-path: apps/news-scraper/go.sum
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+          working-directory: apps/news-scraper
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/news-scraper/go.mod
+          cache-dependency-path: apps/news-scraper/go.sum
+      - run: go build ./...
+      - run: go test ./...
+
+  test-race:
+    name: test-race
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/news-scraper/go.mod
+          cache-dependency-path: apps/news-scraper/go.sum
+      - run: go test -race ./...

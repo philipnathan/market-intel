@@ -1,0 +1,27 @@
+# Shared local development database for every app in the monorepo.
+# Started from the repo root with `make up`.
+name: market-intel
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: market_intel
+    ports:
+      # Host port 5433 avoids a clash with a local PostgreSQL on 5432.
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      # PostgreSQL 18 keeps its data directory under /var/lib/postgresql/18/docker,
+      # so the volume is mounted at /var/lib/postgresql, not .../data.
+      - postgres-data:/var/lib/postgresql
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d market_intel"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres-data:
