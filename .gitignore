@@ -3,3 +3,6 @@
 bin/
 coverage.out
 *.test
+
+# Built binaries stay out of the repository; they are reproducible from source.
+/apps/news-scraper/scraper

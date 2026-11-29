@@ -5,6 +5,11 @@ go 1.27.4
 tool github.com/pressly/goose/v3/cmd/goose
 
 require (
+	github.com/rotisserie/eris v0.5.4
+	gopkg.in/yaml.v3 v3.0.1
+)
+
+require (
 	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.0 // indirect
 	github.com/Azure/azure-sdk-for-go/sdk/azidentity v1.15.0 // indirect
