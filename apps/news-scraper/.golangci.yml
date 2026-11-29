@@ -1,0 +1,13 @@
+version: "2"
+
+linters:
+  # errcheck, govet, staticcheck, ineffassign, unused.
+  default: standard
+  enable:
+    - bodyclose
+    - errorlint
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
