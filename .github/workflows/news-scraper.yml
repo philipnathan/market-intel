@@ -29,6 +29,8 @@ jobs:
         with:
           version: v2.15.0
           working-directory: apps/news-scraper
+          # Analyse the integration-tagged files as well.
+          args: --build-tags integration
 
   test:
     name: test
@@ -52,3 +54,16 @@ jobs:
           go-version-file: apps/news-scraper/go.mod
           cache-dependency-path: apps/news-scraper/go.sum
       - run: go test -race ./...
+
+  # Integration tests need a real PostgreSQL: testcontainers starts it in a
+  # container, which is why this job is separate from the fast unit jobs.
+  test-integration:
+    name: test-integration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/news-scraper/go.mod
+          cache-dependency-path: apps/news-scraper/go.sum
+      - run: go test -tags integration -count=1 ./...

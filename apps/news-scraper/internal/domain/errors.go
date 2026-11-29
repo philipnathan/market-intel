@@ -1,5 +1,3 @@
-// Package domain holds the crawler's core types and sentinel errors. It imports
-// nothing from this project, so every layer can depend on it.
 package domain
 
 import "github.com/rotisserie/eris"
