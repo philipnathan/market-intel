@@ -51,6 +51,13 @@ func Bootstrap(w io.Writer) *slog.Logger {
 // only msg and the attributes. Callers must not log the same error again after
 // passing it here.
 func Err(logger *slog.Logger, msg string, err error, attrs ...slog.Attr) {
+	ErrAt(logger, slog.LevelError, msg, err, attrs...)
+}
+
+// ErrAt is Err at the caller's level, so an expected failure can be a warning
+// without duplicating the stack formatting. It understands the four standard
+// levels and falls back to error for anything else.
+func ErrAt(logger *slog.Logger, level slog.Level, msg string, err error, attrs ...slog.Attr) {
 	args := make([]any, 0, len(attrs)+2)
 	if err != nil {
 		args = append(args,
@@ -62,7 +69,16 @@ func Err(logger *slog.Logger, msg string, err error, attrs ...slog.Attr) {
 		args = append(args, attr)
 	}
 
-	logger.Error(msg, args...)
+	switch level {
+	case slog.LevelDebug:
+		logger.Debug(msg, args...)
+	case slog.LevelInfo:
+		logger.Info(msg, args...)
+	case slog.LevelWarn:
+		logger.Warn(msg, args...)
+	default:
+		logger.Error(msg, args...)
+	}
 }
 
 // replaceAttrUTC writes the timestamp in UTC for every handler, including the

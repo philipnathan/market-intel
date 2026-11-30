@@ -161,6 +161,34 @@ func TestErr(t *testing.T) {
 	})
 }
 
+func TestErrAt(t *testing.T) {
+	var buf bytes.Buffer
+	logger := log.New("info", "json", &buf)
+
+	log.ErrAt(
+		logger,
+		slog.LevelWarn,
+		"skip article",
+		eris.Wrap(eris.New("no content"), "extract"),
+		slog.String("url", "https://example.com/a"),
+	)
+
+	entry := decodeEntry(t, buf.String())
+	if got := entry["level"]; got != "WARN" {
+		t.Fatalf("level = %v, want WARN", got)
+	}
+	if got, want := entry["error"], "extract: no content"; got != want {
+		t.Fatalf("error = %v, want %s", got, want)
+	}
+	stack, ok := entry["error_stack"].(string)
+	if !ok || stack == "" {
+		t.Fatalf("error_stack = %v, want a non-empty string", entry["error_stack"])
+	}
+	if got := entry["url"]; got != "https://example.com/a" {
+		t.Fatalf("url = %v, want the attribute", got)
+	}
+}
+
 func TestBootstrap(t *testing.T) {
 	var buf bytes.Buffer
 	logger := log.Bootstrap(&buf)
