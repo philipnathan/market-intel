@@ -20,6 +20,8 @@ require (
 	// HTML parsing and charset decoding for article pages.
 	golang.org/x/net v0.62.0
 	golang.org/x/sync v0.25.0
+	// Per-host request pacing for the crawl flow.
+	golang.org/x/time v0.16.0
 	gorm.io/driver/postgres v1.6.3
 	gorm.io/gorm v1.31.2
 )
