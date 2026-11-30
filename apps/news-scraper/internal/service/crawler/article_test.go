@@ -9,6 +9,34 @@ import (
 	"github.com/philipnathan/market-intel/apps/news-scraper/internal/domain"
 )
 
+func TestSummaryIsStoredAsPlainText(t *testing.T) {
+	h := newHarness(source(1, "antara"))
+
+	h.feeds.read = func(_ context.Context, _, _, _ string) (domain.FeedResult, error) {
+		item := feedItem("https://example.com/a")
+		item.Summary = `<img src="https://example.com/photo.jpg" align="left" border="0" />Teks &amp; gambar`
+
+		return domain.FeedResult{Items: []domain.FeedItem{item}}, nil
+	}
+
+	summary, err := h.service(2).CrawlAll(context.Background())
+	if err != nil {
+		t.Fatalf("CrawlAll() error: %v", err)
+	}
+	if summary.Inserted != 1 {
+		t.Fatalf("Inserted = %d, want 1", summary.Inserted)
+	}
+
+	batches := h.articles.recordedBatches()
+	if len(batches) != 1 || len(batches[0]) != 1 {
+		t.Fatalf("batches = %+v, want one article", batches)
+	}
+
+	if got, want := batches[0][0].Summary, "Teks & gambar"; got != want {
+		t.Fatalf("summary = %q, want %q", got, want)
+	}
+}
+
 func TestItemFailureKeepsTheSentinelInTheChain(t *testing.T) {
 	h := newHarness(source(1, "antara"))
 

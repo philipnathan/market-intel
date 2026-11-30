@@ -7,6 +7,7 @@ import (
 	"github.com/rotisserie/eris"
 
 	"github.com/philipnathan/market-intel/apps/news-scraper/internal/domain"
+	"github.com/philipnathan/market-intel/apps/news-scraper/internal/htmltext"
 )
 
 // Resolver applies the feed-versus-page policy for one feed item.
@@ -34,7 +35,7 @@ func (r *Resolver) Resolve(ctx context.Context, item domain.FeedItem, selector s
 		return "", err
 	}
 
-	feedText := htmlToText(item.Content)
+	feedText := htmltext.PlainText(item.Content)
 	if r.minFeedContentChars > 0 && utf8.RuneCountInString(feedText) >= r.minFeedContentChars {
 		return feedText, nil
 	}
@@ -53,7 +54,7 @@ func (r *Resolver) Resolve(ctx context.Context, item domain.FeedItem, selector s
 		return "", err
 	}
 
-	pageText = normalizeText(pageText)
+	pageText = htmltext.Normalize(pageText)
 	if pageErr == nil && pageText != "" {
 		if feedText == "" || utf8.RuneCountInString(pageText) > utf8.RuneCountInString(feedText) {
 			return pageText, nil

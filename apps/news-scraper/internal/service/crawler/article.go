@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/philipnathan/market-intel/apps/news-scraper/internal/domain"
+	"github.com/philipnathan/market-intel/apps/news-scraper/internal/htmltext"
 )
 
 // resolveArticles resolves one item's content with a per-source fan-out. Each
@@ -63,8 +64,9 @@ func (s *Service) resolveArticles(
 }
 
 // toArticle copies what the feed provides and adds the source metadata an item
-// does not carry. Category and categorized_at stay nil for the later
-// categorization step.
+// does not carry. The feed's description is HTML, so the stored summary is
+// plain text as well; images contribute no text and their URLs are dropped.
+// Category and categorized_at stay nil for the later categorization step.
 func toArticle(source domain.Source, item domain.FeedItem, content string) domain.Article {
 	return domain.Article{
 		SourceID:     source.ID,
@@ -74,7 +76,7 @@ func toArticle(source domain.Source, item domain.FeedItem, content string) domai
 		Title:        item.Title,
 		Author:       item.Author,
 		Language:     source.Language,
-		Summary:      item.Summary,
+		Summary:      htmltext.PlainText(item.Summary),
 		Content:      content,
 		PublishedAt:  item.PublishedAt,
 	}

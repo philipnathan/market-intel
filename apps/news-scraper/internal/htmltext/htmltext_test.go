@@ -1,8 +1,12 @@
-package content
+package htmltext_test
 
-import "testing"
+import (
+	"testing"
 
-func TestHTMLToText(t *testing.T) {
+	"github.com/philipnathan/market-intel/apps/news-scraper/internal/htmltext"
+)
+
+func TestPlainText(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -15,6 +19,8 @@ func TestHTMLToText(t *testing.T) {
 		{name: "line break", input: "Satu<br>Dua", want: "Satu\nDua"},
 		{name: "inline markup", input: "<p>Halo <strong>dunia</strong></p>", want: "Halo dunia"},
 		{name: "entities", input: "<p>&amp; &lt;tag&gt;</p>", want: "& <tag>"},
+		{name: "image", input: `<img src="https://example.com/photo.jpg" align="left" border="0" />Teks berita`, want: "Teks berita"},
+		{name: "image between paragraphs", input: `<p>Satu</p><img src="https://example.com/photo.jpg"><p>Dua</p>`, want: "Satu\n\nDua"},
 		{name: "script", input: "<script>bad</script><p>Baik</p>", want: "Baik"},
 		{name: "style", input: "<style>.x { color: red; }</style><p>Baik</p>", want: "Baik"},
 		{name: "noscript", input: "<noscript>bad</noscript><p>Baik</p>", want: "Baik"},
@@ -32,14 +38,14 @@ func TestHTMLToText(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			if got := htmlToText(tt.input); got != tt.want {
-				t.Fatalf("htmlToText(%q) = %q, want %q", tt.input, got, tt.want)
+			if got := htmltext.PlainText(tt.input); got != tt.want {
+				t.Fatalf("PlainText(%q) = %q, want %q", tt.input, got, tt.want)
 			}
 		})
 	}
 }
 
-func TestNormalizeText(t *testing.T) {
+func TestNormalize(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -60,8 +66,8 @@ func TestNormalizeText(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			if got := normalizeText(tt.input); got != tt.want {
-				t.Fatalf("normalizeText(%q) = %q, want %q", tt.input, got, tt.want)
+			if got := htmltext.Normalize(tt.input); got != tt.want {
+				t.Fatalf("Normalize(%q) = %q, want %q", tt.input, got, tt.want)
 			}
 		})
 	}

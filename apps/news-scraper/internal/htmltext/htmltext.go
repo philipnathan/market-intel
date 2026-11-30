@@ -1,4 +1,8 @@
-package content
+// Package htmltext turns the HTML fragments carried by feeds into the plain
+// text stored in articles. It drops scripts, styles, images and other
+// non-content elements, keeps paragraph breaks, decodes entities and
+// normalizes whitespace.
+package htmltext
 
 import (
 	"strings"
@@ -52,10 +56,10 @@ var blockElements = map[string]bool{
 	"ul":         true,
 }
 
-// htmlToText turns an HTML fragment into the plain text used for the feed
-// threshold and for the feed fallback. It drops scripts and other non-content
-// elements, keeps paragraph breaks, decodes entities and collapses whitespace.
-func htmlToText(fragment string) string {
+// PlainText returns the visible text of an HTML fragment, normalized for
+// storage. Images contribute no text, so their markup and URLs disappear. An
+// empty or unparseable fragment returns an empty string.
+func PlainText(fragment string) string {
 	if strings.TrimSpace(fragment) == "" {
 		return ""
 	}
@@ -68,7 +72,7 @@ func htmlToText(fragment string) string {
 	var text strings.Builder
 	writeNodeText(&text, doc)
 
-	return normalizeText(text.String())
+	return Normalize(text.String())
 }
 
 func writeNodeText(text *strings.Builder, node *html.Node) {
@@ -106,9 +110,9 @@ func writeNodeText(text *strings.Builder, node *html.Node) {
 	}
 }
 
-// normalizeText gives the resolver a stable text: LF endings, collapsed
-// horizontal whitespace, at most one blank line and no leading/trailing space.
-func normalizeText(text string) string {
+// Normalize gives the text a stable shape: LF endings, collapsed horizontal
+// whitespace, at most one blank line and no leading/trailing space.
+func Normalize(text string) string {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
 
