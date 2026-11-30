@@ -117,14 +117,22 @@ func Normalize(text string) string {
 	text = strings.ReplaceAll(text, "\r", "\n")
 
 	lines := strings.Split(text, "\n")
-	for i, line := range lines {
-		lines[i] = strings.Join(strings.Fields(line), " ")
-	}
-	text = strings.Join(lines, "\n")
+	out := make([]string, 0, len(lines))
+	blank := false
 
-	for strings.Contains(text, "\n\n\n") {
-		text = strings.ReplaceAll(text, "\n\n\n", "\n\n")
+	for _, line := range lines {
+		line = strings.Join(strings.Fields(line), " ")
+		if line == "" {
+			if blank {
+				continue
+			}
+			blank = true
+		} else {
+			blank = false
+		}
+
+		out = append(out, line)
 	}
 
-	return strings.TrimSpace(text)
+	return strings.TrimSpace(strings.Join(out, "\n"))
 }

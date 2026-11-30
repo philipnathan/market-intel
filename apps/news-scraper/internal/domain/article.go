@@ -24,10 +24,12 @@ type Article struct {
 	Author string `gorm:"column:author"`
 	// Language is the source language, not detected per article.
 	Language string `gorm:"column:language"`
-	// Summary is the feed's short description; empty when the feed has none.
+	// Summary is the feed's short description as plain text; empty when the
+	// feed has none.
 	Summary string `gorm:"column:summary"`
-	// Content is the extracted article text. It stays empty when extraction
-	// fails and only the feed summary is available.
+	// Content is the article body as plain text: the feed content when it is
+	// substantial, otherwise the extracted page text. An item with no text is
+	// skipped, so a stored article normally has content.
 	Content string `gorm:"column:content"`
 	// PublishedAt is nil when the feed carries no publication date.
 	PublishedAt *time.Time `gorm:"column:published_at"`

@@ -1,6 +1,7 @@
 package htmltext_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/philipnathan/market-intel/apps/news-scraper/internal/htmltext"
@@ -56,6 +57,7 @@ func TestNormalize(t *testing.T) {
 		{name: "empty", input: "", want: ""},
 		{name: "spaces and tabs", input: "  a \t b  ", want: "a b"},
 		{name: "blank lines", input: "a\n\n\n\nb", want: "a\n\nb"},
+		{name: "leading and trailing blank lines", input: "\n\n a \n\n", want: "a"},
 		{name: "crlf", input: "a\r\nb", want: "a\nb"},
 		{name: "non breaking space", input: "a\u00a0b", want: "a b"},
 		{name: "trailing spaces per line", input: "a   \nb  ", want: "a\nb"},
@@ -70,5 +72,15 @@ func TestNormalize(t *testing.T) {
 				t.Fatalf("Normalize(%q) = %q, want %q", tt.input, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestNormalizeLongBlankRun(t *testing.T) {
+	t.Parallel()
+
+	input := "first" + strings.Repeat("\n", 100000) + "second"
+
+	if got := htmltext.Normalize(input); got != "first\n\nsecond" {
+		t.Fatalf("Normalize(long blank run) = %q, want one blank line", got)
 	}
 }
