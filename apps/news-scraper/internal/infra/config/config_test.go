@@ -21,6 +21,11 @@ var envNames = []string{
 	"NEWS_SCRAPER_DB_MAX_IDLE_CONNS",
 	"NEWS_SCRAPER_FEED_TIMEOUT",
 	"NEWS_SCRAPER_FEED_MAX_BODY_BYTES",
+	"NEWS_SCRAPER_EXTRACT_TIMEOUT",
+	"NEWS_SCRAPER_EXTRACT_MAX_BODY_BYTES",
+	"NEWS_SCRAPER_EXTRACT_MIN_FEED_CONTENT_CHARS",
+	"NEWS_SCRAPER_EXTRACT_RETRY_ATTEMPTS",
+	"NEWS_SCRAPER_EXTRACT_RETRY_BASE_DELAY",
 }
 
 // testDBURL is a valid connection string used by tests that do not care about
@@ -90,6 +95,31 @@ func TestLoadFeedEnv(t *testing.T) {
 	}
 }
 
+func TestLoadExtractEnv(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("NEWS_SCRAPER_EXTRACT_TIMEOUT", "20s")
+	t.Setenv("NEWS_SCRAPER_EXTRACT_MAX_BODY_BYTES", "1048576")
+	t.Setenv("NEWS_SCRAPER_EXTRACT_MIN_FEED_CONTENT_CHARS", "1200")
+	t.Setenv("NEWS_SCRAPER_EXTRACT_RETRY_ATTEMPTS", "2")
+	t.Setenv("NEWS_SCRAPER_EXTRACT_RETRY_BASE_DELAY", "250ms")
+
+	got, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+
+	wantExtract := config.ExtractConfig{
+		Timeout:             20 * time.Second,
+		MaxBodyBytes:        1048576,
+		MinFeedContentChars: 1200,
+		RetryAttempts:       2,
+		RetryBaseDelay:      250 * time.Millisecond,
+	}
+	if got.Extract != wantExtract {
+		t.Fatalf("extract = %+v, want %+v", got.Extract, wantExtract)
+	}
+}
+
 func TestLoadErrors(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -155,6 +185,66 @@ func TestLoadErrors(t *testing.T) {
 			name:    "env feed max body below the minimum",
 			env:     map[string]string{"NEWS_SCRAPER_FEED_MAX_BODY_BYTES": "512"},
 			wantErr: []string{"feed.max_body_bytes"},
+		},
+		{
+			name:    "invalid env extract timeout",
+			env:     map[string]string{"NEWS_SCRAPER_EXTRACT_TIMEOUT": "soon"},
+			wantErr: []string{"NEWS_SCRAPER_EXTRACT_TIMEOUT", "duration"},
+		},
+		{
+			name:    "zero env extract timeout",
+			env:     map[string]string{"NEWS_SCRAPER_EXTRACT_TIMEOUT": "0s"},
+			wantErr: []string{"extract.timeout"},
+		},
+		{
+			name:    "env extract max body is not a number",
+			env:     map[string]string{"NEWS_SCRAPER_EXTRACT_MAX_BODY_BYTES": "lots"},
+			wantErr: []string{"NEWS_SCRAPER_EXTRACT_MAX_BODY_BYTES", "not a number"},
+		},
+		{
+			name:    "env extract max body below the minimum",
+			env:     map[string]string{"NEWS_SCRAPER_EXTRACT_MAX_BODY_BYTES": "512"},
+			wantErr: []string{"extract.max_body_bytes"},
+		},
+		{
+			name:    "env extract min feed content chars is not a number",
+			env:     map[string]string{"NEWS_SCRAPER_EXTRACT_MIN_FEED_CONTENT_CHARS": "many"},
+			wantErr: []string{"NEWS_SCRAPER_EXTRACT_MIN_FEED_CONTENT_CHARS", "not a number"},
+		},
+		{
+			name:    "env extract min feed content chars is negative",
+			env:     map[string]string{"NEWS_SCRAPER_EXTRACT_MIN_FEED_CONTENT_CHARS": "-1"},
+			wantErr: []string{"extract.min_feed_content_chars"},
+		},
+		{
+			name:    "env extract retry attempts is not a number",
+			env:     map[string]string{"NEWS_SCRAPER_EXTRACT_RETRY_ATTEMPTS": "twice"},
+			wantErr: []string{"NEWS_SCRAPER_EXTRACT_RETRY_ATTEMPTS", "not a number"},
+		},
+		{
+			name:    "env extract retry attempts is zero",
+			env:     map[string]string{"NEWS_SCRAPER_EXTRACT_RETRY_ATTEMPTS": "0"},
+			wantErr: []string{"extract.retry_attempts"},
+		},
+		{
+			name:    "env extract retry attempts is above the maximum",
+			env:     map[string]string{"NEWS_SCRAPER_EXTRACT_RETRY_ATTEMPTS": "6"},
+			wantErr: []string{"extract.retry_attempts"},
+		},
+		{
+			name:    "invalid env extract retry base delay",
+			env:     map[string]string{"NEWS_SCRAPER_EXTRACT_RETRY_BASE_DELAY": "fast"},
+			wantErr: []string{"NEWS_SCRAPER_EXTRACT_RETRY_BASE_DELAY", "duration"},
+		},
+		{
+			name:    "zero env extract retry base delay",
+			env:     map[string]string{"NEWS_SCRAPER_EXTRACT_RETRY_BASE_DELAY": "0s"},
+			wantErr: []string{"extract.retry_base_delay"},
+		},
+		{
+			name:    "env extract retry base delay above the maximum",
+			env:     map[string]string{"NEWS_SCRAPER_EXTRACT_RETRY_BASE_DELAY": "31s"},
+			wantErr: []string{"extract.retry_base_delay"},
 		},
 	}
 
@@ -275,6 +365,75 @@ func TestValidate(t *testing.T) {
 			prepare: func(cfg *config.Config) { cfg.Feed.MaxBodyBytes = 512 },
 			wantErr: "feed.max_body_bytes",
 		},
+		{
+			name:    "extract timeout zero",
+			prepare: func(cfg *config.Config) { cfg.Extract.Timeout = 0 },
+			wantErr: "extract.timeout",
+		},
+		{
+			name:    "extract timeout negative",
+			prepare: func(cfg *config.Config) { cfg.Extract.Timeout = -time.Second },
+			wantErr: "extract.timeout",
+		},
+		{
+			name:    "extract max body below the minimum",
+			prepare: func(cfg *config.Config) { cfg.Extract.MaxBodyBytes = 512 },
+			wantErr: "extract.max_body_bytes",
+		},
+		{
+			name:    "extract min feed content chars negative",
+			prepare: func(cfg *config.Config) { cfg.Extract.MinFeedContentChars = -1 },
+			wantErr: "extract.min_feed_content_chars",
+		},
+		{
+			name: "extract min feed content chars zero is allowed",
+			prepare: func(cfg *config.Config) {
+				cfg.Extract.MinFeedContentChars = 0
+			},
+		},
+		{
+			name:    "extract retry attempts zero",
+			prepare: func(cfg *config.Config) { cfg.Extract.RetryAttempts = 0 },
+			wantErr: "extract.retry_attempts",
+		},
+		{
+			name:    "extract retry attempts above the maximum",
+			prepare: func(cfg *config.Config) { cfg.Extract.RetryAttempts = 6 },
+			wantErr: "extract.retry_attempts",
+		},
+		{
+			name: "extract retry attempts at the lower bound",
+			prepare: func(cfg *config.Config) {
+				cfg.Extract.RetryAttempts = 1
+			},
+		},
+		{
+			name: "extract retry attempts at the upper bound",
+			prepare: func(cfg *config.Config) {
+				cfg.Extract.RetryAttempts = 5
+			},
+		},
+		{
+			name:    "extract retry base delay zero",
+			prepare: func(cfg *config.Config) { cfg.Extract.RetryBaseDelay = 0 },
+			wantErr: "extract.retry_base_delay",
+		},
+		{
+			name:    "extract retry base delay negative",
+			prepare: func(cfg *config.Config) { cfg.Extract.RetryBaseDelay = -time.Second },
+			wantErr: "extract.retry_base_delay",
+		},
+		{
+			name:    "extract retry base delay above the maximum",
+			prepare: func(cfg *config.Config) { cfg.Extract.RetryBaseDelay = 31 * time.Second },
+			wantErr: "extract.retry_base_delay",
+		},
+		{
+			name: "extract retry base delay at the upper bound",
+			prepare: func(cfg *config.Config) {
+				cfg.Extract.RetryBaseDelay = 30 * time.Second
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -310,6 +469,11 @@ func TestLoadEnvOverridesDefaults(t *testing.T) {
 	t.Setenv("NEWS_SCRAPER_DB_MAX_OPEN_CONNS", "25")
 	t.Setenv("NEWS_SCRAPER_DB_MAX_IDLE_CONNS", "12")
 	t.Setenv("NEWS_SCRAPER_FEED_MAX_BODY_BYTES", "1048576")
+	t.Setenv("NEWS_SCRAPER_EXTRACT_TIMEOUT", "20s")
+	t.Setenv("NEWS_SCRAPER_EXTRACT_MAX_BODY_BYTES", "2097152")
+	t.Setenv("NEWS_SCRAPER_EXTRACT_MIN_FEED_CONTENT_CHARS", "1200")
+	t.Setenv("NEWS_SCRAPER_EXTRACT_RETRY_ATTEMPTS", "2")
+	t.Setenv("NEWS_SCRAPER_EXTRACT_RETRY_BASE_DELAY", "250ms")
 
 	got, err := config.Load()
 	if err != nil {
@@ -324,5 +488,12 @@ func TestLoadEnvOverridesDefaults(t *testing.T) {
 		MaxIdleConns: 12,
 	}
 	want.Feed.MaxBodyBytes = 1048576
+	want.Extract = config.ExtractConfig{
+		Timeout:             20 * time.Second,
+		MaxBodyBytes:        2097152,
+		MinFeedContentChars: 1200,
+		RetryAttempts:       2,
+		RetryBaseDelay:      250 * time.Millisecond,
+	}
 	assertConfig(t, got, want)
 }

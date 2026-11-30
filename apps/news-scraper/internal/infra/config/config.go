@@ -1,10 +1,9 @@
-// Package config loads the application configuration from built-in defaults,
-// an optional YAML file and environment variables.
+// Package config loads the application configuration from built-in defaults
+// and NEWS_SCRAPER_* environment variables.
 //
-// The order is fixed: defaults, then the YAML file, then the environment, and
-// finally validation. A value set in more than one place follows the most
-// specific source, and a bad value fails at startup instead of surfacing much
-// later during a crawl.
+// The order is fixed: defaults, then the environment, and finally validation. A
+// value set in more than one place follows the environment, and a bad value
+// fails at startup instead of surfacing much later during a crawl.
 package config
 
 import (
@@ -27,6 +26,12 @@ const (
 	envDBMaxIdleConns = "NEWS_SCRAPER_DB_MAX_IDLE_CONNS"
 	envFeedTimeout    = "NEWS_SCRAPER_FEED_TIMEOUT"
 	envFeedMaxBytes   = "NEWS_SCRAPER_FEED_MAX_BODY_BYTES"
+
+	envExtractTimeout        = "NEWS_SCRAPER_EXTRACT_TIMEOUT"
+	envExtractMaxBytes       = "NEWS_SCRAPER_EXTRACT_MAX_BODY_BYTES"
+	envExtractMinFeedChars   = "NEWS_SCRAPER_EXTRACT_MIN_FEED_CONTENT_CHARS"
+	envExtractRetryAttempts  = "NEWS_SCRAPER_EXTRACT_RETRY_ATTEMPTS"
+	envExtractRetryBaseDelay = "NEWS_SCRAPER_EXTRACT_RETRY_BASE_DELAY"
 )
 
 const (
@@ -47,6 +52,19 @@ const (
 	defaultFeedTimeout  = 15 * time.Second
 	defaultFeedMaxBytes = 2 * 1024 * 1024
 	minFeedMaxBytes     = 1024
+
+	// Extraction defaults are more generous than the feed limits because an
+	// article page is larger than a feed and the readability pass happens after
+	// the download. Two retries (three attempts) cover a short network blip
+	// without turning one article into a long stall.
+	defaultExtractTimeout        = 15 * time.Second
+	defaultExtractMaxBytes       = 5 * 1024 * 1024
+	defaultExtractMinFeedChars   = 800
+	defaultExtractRetryAttempts  = 3
+	defaultExtractRetryBaseDelay = time.Second
+	minExtractMaxBytes           = 1024
+	maxExtractRetryAttempts      = 5
+	maxExtractRetryBaseDelay     = 30 * time.Second
 )
 
 var (
@@ -57,10 +75,11 @@ var (
 
 // Config is the complete configuration of the crawler.
 type Config struct {
-	App  AppConfig
-	Log  LogConfig
-	DB   DBConfig
-	Feed FeedConfig
+	App     AppConfig
+	Log     LogConfig
+	DB      DBConfig
+	Feed    FeedConfig
+	Extract ExtractConfig
 }
 
 // AppConfig describes the running application.
@@ -96,6 +115,26 @@ type FeedConfig struct {
 	MaxBodyBytes int64
 }
 
+// ExtractConfig describes how article pages are downloaded and extracted.
+type ExtractConfig struct {
+	// Timeout is the per-attempt request budget: connect, headers and body.
+	// Retries are bounded separately by RetryAttempts and the caller's context.
+	Timeout time.Duration
+	// MaxBodyBytes caps how much of an article page is read. A larger response is
+	// an error rather than a partial parse.
+	MaxBodyBytes int64
+	// MinFeedContentChars is the rune count of feed content that is long enough
+	// to skip the page download. Zero always downloads. It is only a download
+	// trigger, not a minimum article length: a short article extracted from the
+	// page is still stored.
+	MinFeedContentChars int
+	// RetryAttempts is the total number of attempts, including the first one.
+	// One means no retry.
+	RetryAttempts int
+	// RetryBaseDelay is the first backoff. It doubles on each retry.
+	RetryBaseDelay time.Duration
+}
+
 // Default returns the configuration used when no environment variable is
 // present.
 func Default() Config {
@@ -111,12 +150,19 @@ func Default() Config {
 			Timeout:      defaultFeedTimeout,
 			MaxBodyBytes: defaultFeedMaxBytes,
 		},
+		Extract: ExtractConfig{
+			Timeout:             defaultExtractTimeout,
+			MaxBodyBytes:        defaultExtractMaxBytes,
+			MinFeedContentChars: defaultExtractMinFeedChars,
+			RetryAttempts:       defaultExtractRetryAttempts,
+			RetryBaseDelay:      defaultExtractRetryBaseDelay,
+		},
 	}
 }
 
 // Load builds a Config from the built-in defaults and the environment. Every
-// value can be set with a documented NEWS_SCRAPER_* variable; nothing is read
-// from a file except the source list that the configuration points at.
+// value can be set with a documented NEWS_SCRAPER_* variable; no file is read,
+// and the list of feeds is owned by the news.sources table.
 func Load() (Config, error) {
 	cfg := Default()
 
@@ -157,6 +203,21 @@ func (c Config) Validate() error {
 	}
 	if c.Feed.MaxBodyBytes < minFeedMaxBytes {
 		return eris.Errorf("feed.max_body_bytes: %d is invalid; must be at least %d", c.Feed.MaxBodyBytes, minFeedMaxBytes)
+	}
+	if c.Extract.Timeout <= 0 {
+		return eris.Errorf("extract.timeout: %s is invalid; must be positive", c.Extract.Timeout)
+	}
+	if c.Extract.MaxBodyBytes < minExtractMaxBytes {
+		return eris.Errorf("extract.max_body_bytes: %d is invalid; must be at least %d", c.Extract.MaxBodyBytes, minExtractMaxBytes)
+	}
+	if c.Extract.MinFeedContentChars < 0 {
+		return eris.Errorf("extract.min_feed_content_chars: %d is invalid; must not be negative", c.Extract.MinFeedContentChars)
+	}
+	if c.Extract.RetryAttempts < 1 || c.Extract.RetryAttempts > maxExtractRetryAttempts {
+		return eris.Errorf("extract.retry_attempts: %d is invalid; allowed range is 1..%d", c.Extract.RetryAttempts, maxExtractRetryAttempts)
+	}
+	if c.Extract.RetryBaseDelay <= 0 || c.Extract.RetryBaseDelay > maxExtractRetryBaseDelay {
+		return eris.Errorf("extract.retry_base_delay: %s is invalid; must be positive and at most %s", c.Extract.RetryBaseDelay, maxExtractRetryBaseDelay)
 	}
 	return nil
 }
@@ -208,6 +269,11 @@ var envBindings = []envBinding{
 	{name: envDBMaxIdleConns, apply: setInt("db.max_idle_conns", func(c *Config) *int { return &c.DB.MaxIdleConns })},
 	{name: envFeedTimeout, apply: setDuration("feed.timeout", func(c *Config) *time.Duration { return &c.Feed.Timeout })},
 	{name: envFeedMaxBytes, apply: setInt64("feed.max_body_bytes", func(c *Config) *int64 { return &c.Feed.MaxBodyBytes })},
+	{name: envExtractTimeout, apply: setDuration("extract.timeout", func(c *Config) *time.Duration { return &c.Extract.Timeout })},
+	{name: envExtractMaxBytes, apply: setInt64("extract.max_body_bytes", func(c *Config) *int64 { return &c.Extract.MaxBodyBytes })},
+	{name: envExtractMinFeedChars, apply: setInt("extract.min_feed_content_chars", func(c *Config) *int { return &c.Extract.MinFeedContentChars })},
+	{name: envExtractRetryAttempts, apply: setInt("extract.retry_attempts", func(c *Config) *int { return &c.Extract.RetryAttempts })},
+	{name: envExtractRetryBaseDelay, apply: setDuration("extract.retry_base_delay", func(c *Config) *time.Duration { return &c.Extract.RetryBaseDelay })},
 }
 
 // applyEnv overlays every documented variable that is present. A variable set
@@ -240,7 +306,7 @@ func setEnum(field string, allowed []string, target func(*Config) *string) func(
 }
 
 // setInt returns an overlay step that parses an integer and stores it. Range
-// checks stay in Validate, so YAML and environment values follow one rule.
+// checks stay in Validate, so every parsed value follows one rule.
 func setInt(field string, target func(*Config) *int) func(*Config, string) error {
 	return func(cfg *Config, value string) error {
 		n, err := strconv.Atoi(value)
