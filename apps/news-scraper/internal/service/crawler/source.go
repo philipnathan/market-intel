@@ -44,6 +44,11 @@ func (s *Service) crawlSource(ctx context.Context, source domain.Source) SourceS
 
 		return finish()
 	}
+	if ctx.Err() != nil {
+		summary.Failed = true
+
+		return finish()
+	}
 
 	if result.NotModified {
 		summary.Unchanged = true
