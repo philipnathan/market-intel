@@ -36,6 +36,35 @@ type SourceSummary struct {
 	Counts
 	// Unchanged is true for a 304: the feed was checked but not parsed.
 	Unchanged bool
+	// Failed is true when a source-level error stopped the source before its
+	// items could all be written. The counts may then be partial.
+	Failed bool
 	// Duration is how long the source job took, including its waits.
 	Duration time.Duration
+}
+
+// CrawlSummary is the aggregate result of one crawl over every enabled source.
+type CrawlSummary struct {
+	// Sources is how many enabled sources the crawl started with.
+	Sources int
+	// UnchangedSources counts feeds that answered 304.
+	UnchangedSources int
+	// FailedSources counts sources stopped by a source-level error.
+	FailedSources int
+	Counts
+	// Duration is how long the whole crawl took.
+	Duration time.Duration
+}
+
+// add accumulates one source's counts into the receiver.
+func (c *Counts) add(other Counts) {
+	c.Found += other.Found
+	c.SkippedInvalid += other.SkippedInvalid
+	c.SkippedDuplicate += other.SkippedDuplicate
+	c.SkippedExisting += other.SkippedExisting
+	c.Extracted += other.Extracted
+	c.FailedItems += other.FailedItems
+	c.FailedWrites += other.FailedWrites
+	c.Inserted += other.Inserted
+	c.Conflicted += other.Conflicted
 }

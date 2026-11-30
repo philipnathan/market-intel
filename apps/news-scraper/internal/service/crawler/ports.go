@@ -70,7 +70,9 @@ type Waiter interface {
 // Reporter receives the events of a crawl that deserve a log line. The app
 // layer implements it so each error is written once, with its stack, without
 // this package importing the logger. A source whose feed could not be read gets
-// SourceFailed instead of SourceFinished.
+// SourceFailed instead of SourceFinished. The article fan-out calls ItemFailed
+// from several goroutines, so an implementation must be safe for concurrent
+// use.
 type Reporter interface {
 	SourceFinished(summary SourceSummary)
 	SourceFailed(source domain.Source, err error)
