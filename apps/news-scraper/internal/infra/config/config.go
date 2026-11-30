@@ -32,6 +32,12 @@ const (
 	envExtractMinFeedChars   = "NEWS_SCRAPER_EXTRACT_MIN_FEED_CONTENT_CHARS"
 	envExtractRetryAttempts  = "NEWS_SCRAPER_EXTRACT_RETRY_ATTEMPTS"
 	envExtractRetryBaseDelay = "NEWS_SCRAPER_EXTRACT_RETRY_BASE_DELAY"
+
+	envCrawlerSourceConcurrency  = "NEWS_SCRAPER_CRAWLER_SOURCE_CONCURRENCY"
+	envCrawlerArticleConcurrency = "NEWS_SCRAPER_CRAWLER_ARTICLE_CONCURRENCY"
+	envCrawlerDomainRPS          = "NEWS_SCRAPER_CRAWLER_DOMAIN_RPS"
+	envCrawlerDomainBurst        = "NEWS_SCRAPER_CRAWLER_DOMAIN_BURST"
+	envCrawlerChunkSize          = "NEWS_SCRAPER_CRAWLER_CHUNK_SIZE"
 )
 
 const (
@@ -65,6 +71,23 @@ const (
 	minExtractMaxBytes           = 1024
 	maxExtractRetryAttempts      = 5
 	maxExtractRetryBaseDelay     = 30 * time.Second
+
+	// The crawl defaults keep one publisher at one request per second, with a
+	// small source and article fan-out so a slow feed cannot occupy every
+	// worker. The chunk size stays far below PostgreSQL's bind-parameter limit
+	// for the twelve columns a bulk insert writes.
+	defaultCrawlerSourceConcurrency  = 4
+	defaultCrawlerArticleConcurrency = 4
+	defaultCrawlerDomainRPS          = 1.0
+	defaultCrawlerDomainBurst        = 1
+	defaultCrawlerChunkSize          = 500
+	minCrawlerConcurrency            = 1
+	maxCrawlerConcurrency            = 8
+	maxCrawlerDomainRPS              = 10.0
+	minCrawlerDomainBurst            = 1
+	maxCrawlerDomainBurst            = 10
+	minCrawlerChunkSize              = 1
+	maxCrawlerChunkSize              = 1000
 )
 
 var (
@@ -80,6 +103,7 @@ type Config struct {
 	DB      DBConfig
 	Feed    FeedConfig
 	Extract ExtractConfig
+	Crawler CrawlerConfig
 }
 
 // AppConfig describes the running application.
@@ -135,6 +159,26 @@ type ExtractConfig struct {
 	RetryBaseDelay time.Duration
 }
 
+// CrawlerConfig describes how a crawl uses concurrency, paces requests and
+// writes batches.
+type CrawlerConfig struct {
+	// SourceConcurrency is the number of sources crawled at once. It is also
+	// the upper bound of chunk writers, which keeps them below the database
+	// pool.
+	SourceConcurrency int
+	// ArticleConcurrency is the number of articles one source resolves at
+	// once. Every source gets this budget; the per-host limiter controls the
+	// actual request rate.
+	ArticleConcurrency int
+	// DomainRPS is the sustained request rate allowed per host.
+	DomainRPS float64
+	// DomainBurst is how many requests one host may receive back to back before
+	// the sustained rate applies.
+	DomainBurst int
+	// ChunkSize is how many articles one bulk insert statement writes.
+	ChunkSize int
+}
+
 // Default returns the configuration used when no environment variable is
 // present.
 func Default() Config {
@@ -156,6 +200,13 @@ func Default() Config {
 			MinFeedContentChars: defaultExtractMinFeedChars,
 			RetryAttempts:       defaultExtractRetryAttempts,
 			RetryBaseDelay:      defaultExtractRetryBaseDelay,
+		},
+		Crawler: CrawlerConfig{
+			SourceConcurrency:  defaultCrawlerSourceConcurrency,
+			ArticleConcurrency: defaultCrawlerArticleConcurrency,
+			DomainRPS:          defaultCrawlerDomainRPS,
+			DomainBurst:        defaultCrawlerDomainBurst,
+			ChunkSize:          defaultCrawlerChunkSize,
 		},
 	}
 }
@@ -219,6 +270,21 @@ func (c Config) Validate() error {
 	if c.Extract.RetryBaseDelay <= 0 || c.Extract.RetryBaseDelay > maxExtractRetryBaseDelay {
 		return eris.Errorf("extract.retry_base_delay: %s is invalid; must be positive and at most %s", c.Extract.RetryBaseDelay, maxExtractRetryBaseDelay)
 	}
+	if c.Crawler.SourceConcurrency < minCrawlerConcurrency || c.Crawler.SourceConcurrency > maxCrawlerConcurrency {
+		return eris.Errorf("crawler.source_concurrency: %d is invalid; allowed range is %d..%d", c.Crawler.SourceConcurrency, minCrawlerConcurrency, maxCrawlerConcurrency)
+	}
+	if c.Crawler.ArticleConcurrency < minCrawlerConcurrency || c.Crawler.ArticleConcurrency > maxCrawlerConcurrency {
+		return eris.Errorf("crawler.article_concurrency: %d is invalid; allowed range is %d..%d", c.Crawler.ArticleConcurrency, minCrawlerConcurrency, maxCrawlerConcurrency)
+	}
+	if c.Crawler.DomainRPS <= 0 || c.Crawler.DomainRPS > maxCrawlerDomainRPS {
+		return eris.Errorf("crawler.domain_rps: %g is invalid; allowed range is (0, %g]", c.Crawler.DomainRPS, maxCrawlerDomainRPS)
+	}
+	if c.Crawler.DomainBurst < minCrawlerDomainBurst || c.Crawler.DomainBurst > maxCrawlerDomainBurst {
+		return eris.Errorf("crawler.domain_burst: %d is invalid; allowed range is %d..%d", c.Crawler.DomainBurst, minCrawlerDomainBurst, maxCrawlerDomainBurst)
+	}
+	if c.Crawler.ChunkSize < minCrawlerChunkSize || c.Crawler.ChunkSize > maxCrawlerChunkSize {
+		return eris.Errorf("crawler.chunk_size: %d is invalid; allowed range is %d..%d", c.Crawler.ChunkSize, minCrawlerChunkSize, maxCrawlerChunkSize)
+	}
 	return nil
 }
 
@@ -274,6 +340,11 @@ var envBindings = []envBinding{
 	{name: envExtractMinFeedChars, apply: setInt("extract.min_feed_content_chars", func(c *Config) *int { return &c.Extract.MinFeedContentChars })},
 	{name: envExtractRetryAttempts, apply: setInt("extract.retry_attempts", func(c *Config) *int { return &c.Extract.RetryAttempts })},
 	{name: envExtractRetryBaseDelay, apply: setDuration("extract.retry_base_delay", func(c *Config) *time.Duration { return &c.Extract.RetryBaseDelay })},
+	{name: envCrawlerSourceConcurrency, apply: setInt("crawler.source_concurrency", func(c *Config) *int { return &c.Crawler.SourceConcurrency })},
+	{name: envCrawlerArticleConcurrency, apply: setInt("crawler.article_concurrency", func(c *Config) *int { return &c.Crawler.ArticleConcurrency })},
+	{name: envCrawlerDomainRPS, apply: setFloat("crawler.domain_rps", func(c *Config) *float64 { return &c.Crawler.DomainRPS })},
+	{name: envCrawlerDomainBurst, apply: setInt("crawler.domain_burst", func(c *Config) *int { return &c.Crawler.DomainBurst })},
+	{name: envCrawlerChunkSize, apply: setInt("crawler.chunk_size", func(c *Config) *int { return &c.Crawler.ChunkSize })},
 }
 
 // applyEnv overlays every documented variable that is present. A variable set
@@ -339,6 +410,19 @@ func setDuration(field string, target func(*Config) *time.Duration) func(*Config
 			return eris.Errorf("%s: %q is not a duration such as \"15s\"", field, value)
 		}
 		*target(cfg) = parsed
+		return nil
+	}
+}
+
+// setFloat parses a decimal number and stores it. Range checks stay in
+// Validate, so every parsed value follows one rule.
+func setFloat(field string, target func(*Config) *float64) func(*Config, string) error {
+	return func(cfg *Config, value string) error {
+		n, err := strconv.ParseFloat(value, 64)
+		if err != nil {
+			return eris.Errorf("%s: %q is not a number", field, value)
+		}
+		*target(cfg) = n
 		return nil
 	}
 }

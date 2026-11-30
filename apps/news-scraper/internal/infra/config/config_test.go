@@ -26,6 +26,11 @@ var envNames = []string{
 	"NEWS_SCRAPER_EXTRACT_MIN_FEED_CONTENT_CHARS",
 	"NEWS_SCRAPER_EXTRACT_RETRY_ATTEMPTS",
 	"NEWS_SCRAPER_EXTRACT_RETRY_BASE_DELAY",
+	"NEWS_SCRAPER_CRAWLER_SOURCE_CONCURRENCY",
+	"NEWS_SCRAPER_CRAWLER_ARTICLE_CONCURRENCY",
+	"NEWS_SCRAPER_CRAWLER_DOMAIN_RPS",
+	"NEWS_SCRAPER_CRAWLER_DOMAIN_BURST",
+	"NEWS_SCRAPER_CRAWLER_CHUNK_SIZE",
 }
 
 // testDBURL is a valid connection string used by tests that do not care about
@@ -117,6 +122,31 @@ func TestLoadExtractEnv(t *testing.T) {
 	}
 	if got.Extract != wantExtract {
 		t.Fatalf("extract = %+v, want %+v", got.Extract, wantExtract)
+	}
+}
+
+func TestLoadCrawlerEnv(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("NEWS_SCRAPER_CRAWLER_SOURCE_CONCURRENCY", "3")
+	t.Setenv("NEWS_SCRAPER_CRAWLER_ARTICLE_CONCURRENCY", "6")
+	t.Setenv("NEWS_SCRAPER_CRAWLER_DOMAIN_RPS", "2.5")
+	t.Setenv("NEWS_SCRAPER_CRAWLER_DOMAIN_BURST", "4")
+	t.Setenv("NEWS_SCRAPER_CRAWLER_CHUNK_SIZE", "250")
+
+	got, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+
+	wantCrawler := config.CrawlerConfig{
+		SourceConcurrency:  3,
+		ArticleConcurrency: 6,
+		DomainRPS:          2.5,
+		DomainBurst:        4,
+		ChunkSize:          250,
+	}
+	if got.Crawler != wantCrawler {
+		t.Fatalf("crawler = %+v, want %+v", got.Crawler, wantCrawler)
 	}
 }
 
@@ -245,6 +275,71 @@ func TestLoadErrors(t *testing.T) {
 			name:    "env extract retry base delay above the maximum",
 			env:     map[string]string{"NEWS_SCRAPER_EXTRACT_RETRY_BASE_DELAY": "31s"},
 			wantErr: []string{"extract.retry_base_delay"},
+		},
+		{
+			name:    "env crawler source concurrency is not a number",
+			env:     map[string]string{"NEWS_SCRAPER_CRAWLER_SOURCE_CONCURRENCY": "many"},
+			wantErr: []string{"NEWS_SCRAPER_CRAWLER_SOURCE_CONCURRENCY", "not a number"},
+		},
+		{
+			name:    "env crawler source concurrency is zero",
+			env:     map[string]string{"NEWS_SCRAPER_CRAWLER_SOURCE_CONCURRENCY": "0"},
+			wantErr: []string{"crawler.source_concurrency"},
+		},
+		{
+			name:    "env crawler source concurrency is above the maximum",
+			env:     map[string]string{"NEWS_SCRAPER_CRAWLER_SOURCE_CONCURRENCY": "9"},
+			wantErr: []string{"crawler.source_concurrency"},
+		},
+		{
+			name:    "env crawler article concurrency is zero",
+			env:     map[string]string{"NEWS_SCRAPER_CRAWLER_ARTICLE_CONCURRENCY": "0"},
+			wantErr: []string{"crawler.article_concurrency"},
+		},
+		{
+			name:    "env crawler article concurrency is above the maximum",
+			env:     map[string]string{"NEWS_SCRAPER_CRAWLER_ARTICLE_CONCURRENCY": "9"},
+			wantErr: []string{"crawler.article_concurrency"},
+		},
+		{
+			name:    "env crawler domain rps is not a number",
+			env:     map[string]string{"NEWS_SCRAPER_CRAWLER_DOMAIN_RPS": "fast"},
+			wantErr: []string{"NEWS_SCRAPER_CRAWLER_DOMAIN_RPS", "not a number"},
+		},
+		{
+			name:    "env crawler domain rps is zero",
+			env:     map[string]string{"NEWS_SCRAPER_CRAWLER_DOMAIN_RPS": "0"},
+			wantErr: []string{"crawler.domain_rps"},
+		},
+		{
+			name:    "env crawler domain rps is negative",
+			env:     map[string]string{"NEWS_SCRAPER_CRAWLER_DOMAIN_RPS": "-1"},
+			wantErr: []string{"crawler.domain_rps"},
+		},
+		{
+			name:    "env crawler domain rps is above the maximum",
+			env:     map[string]string{"NEWS_SCRAPER_CRAWLER_DOMAIN_RPS": "11"},
+			wantErr: []string{"crawler.domain_rps"},
+		},
+		{
+			name:    "env crawler domain burst is zero",
+			env:     map[string]string{"NEWS_SCRAPER_CRAWLER_DOMAIN_BURST": "0"},
+			wantErr: []string{"crawler.domain_burst"},
+		},
+		{
+			name:    "env crawler domain burst is above the maximum",
+			env:     map[string]string{"NEWS_SCRAPER_CRAWLER_DOMAIN_BURST": "11"},
+			wantErr: []string{"crawler.domain_burst"},
+		},
+		{
+			name:    "env crawler chunk size is zero",
+			env:     map[string]string{"NEWS_SCRAPER_CRAWLER_CHUNK_SIZE": "0"},
+			wantErr: []string{"crawler.chunk_size"},
+		},
+		{
+			name:    "env crawler chunk size is above the maximum",
+			env:     map[string]string{"NEWS_SCRAPER_CRAWLER_CHUNK_SIZE": "1001"},
+			wantErr: []string{"crawler.chunk_size"},
 		},
 	}
 
@@ -434,6 +529,86 @@ func TestValidate(t *testing.T) {
 				cfg.Extract.RetryBaseDelay = 30 * time.Second
 			},
 		},
+		{
+			name:    "crawler source concurrency zero",
+			prepare: func(cfg *config.Config) { cfg.Crawler.SourceConcurrency = 0 },
+			wantErr: "crawler.source_concurrency",
+		},
+		{
+			name:    "crawler source concurrency above the maximum",
+			prepare: func(cfg *config.Config) { cfg.Crawler.SourceConcurrency = 9 },
+			wantErr: "crawler.source_concurrency",
+		},
+		{
+			name: "crawler source concurrency at the bounds",
+			prepare: func(cfg *config.Config) {
+				cfg.Crawler.SourceConcurrency = 1
+				cfg.Crawler.ArticleConcurrency = 8
+			},
+		},
+		{
+			name:    "crawler article concurrency zero",
+			prepare: func(cfg *config.Config) { cfg.Crawler.ArticleConcurrency = 0 },
+			wantErr: "crawler.article_concurrency",
+		},
+		{
+			name:    "crawler article concurrency above the maximum",
+			prepare: func(cfg *config.Config) { cfg.Crawler.ArticleConcurrency = 9 },
+			wantErr: "crawler.article_concurrency",
+		},
+		{
+			name:    "crawler domain rps zero",
+			prepare: func(cfg *config.Config) { cfg.Crawler.DomainRPS = 0 },
+			wantErr: "crawler.domain_rps",
+		},
+		{
+			name:    "crawler domain rps negative",
+			prepare: func(cfg *config.Config) { cfg.Crawler.DomainRPS = -1 },
+			wantErr: "crawler.domain_rps",
+		},
+		{
+			name:    "crawler domain rps above the maximum",
+			prepare: func(cfg *config.Config) { cfg.Crawler.DomainRPS = 10.5 },
+			wantErr: "crawler.domain_rps",
+		},
+		{
+			name: "crawler domain rps at the upper bound",
+			prepare: func(cfg *config.Config) {
+				cfg.Crawler.DomainRPS = 10
+			},
+		},
+		{
+			name:    "crawler domain burst zero",
+			prepare: func(cfg *config.Config) { cfg.Crawler.DomainBurst = 0 },
+			wantErr: "crawler.domain_burst",
+		},
+		{
+			name:    "crawler domain burst above the maximum",
+			prepare: func(cfg *config.Config) { cfg.Crawler.DomainBurst = 11 },
+			wantErr: "crawler.domain_burst",
+		},
+		{
+			name: "crawler domain burst at the upper bound",
+			prepare: func(cfg *config.Config) {
+				cfg.Crawler.DomainBurst = 10
+			},
+		},
+		{
+			name:    "crawler chunk size zero",
+			prepare: func(cfg *config.Config) { cfg.Crawler.ChunkSize = 0 },
+			wantErr: "crawler.chunk_size",
+		},
+		{
+			name:    "crawler chunk size above the maximum",
+			prepare: func(cfg *config.Config) { cfg.Crawler.ChunkSize = 1001 },
+			wantErr: "crawler.chunk_size",
+		},
+		{
+			name: "crawler chunk size at the bounds",
+			prepare: func(cfg *config.Config) {
+				cfg.Crawler.ChunkSize = 1
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -474,6 +649,11 @@ func TestLoadEnvOverridesDefaults(t *testing.T) {
 	t.Setenv("NEWS_SCRAPER_EXTRACT_MIN_FEED_CONTENT_CHARS", "1200")
 	t.Setenv("NEWS_SCRAPER_EXTRACT_RETRY_ATTEMPTS", "2")
 	t.Setenv("NEWS_SCRAPER_EXTRACT_RETRY_BASE_DELAY", "250ms")
+	t.Setenv("NEWS_SCRAPER_CRAWLER_SOURCE_CONCURRENCY", "3")
+	t.Setenv("NEWS_SCRAPER_CRAWLER_ARTICLE_CONCURRENCY", "6")
+	t.Setenv("NEWS_SCRAPER_CRAWLER_DOMAIN_RPS", "2.5")
+	t.Setenv("NEWS_SCRAPER_CRAWLER_DOMAIN_BURST", "4")
+	t.Setenv("NEWS_SCRAPER_CRAWLER_CHUNK_SIZE", "250")
 
 	got, err := config.Load()
 	if err != nil {
@@ -494,6 +674,13 @@ func TestLoadEnvOverridesDefaults(t *testing.T) {
 		MinFeedContentChars: 1200,
 		RetryAttempts:       2,
 		RetryBaseDelay:      250 * time.Millisecond,
+	}
+	want.Crawler = config.CrawlerConfig{
+		SourceConcurrency:  3,
+		ArticleConcurrency: 6,
+		DomainRPS:          2.5,
+		DomainBurst:        4,
+		ChunkSize:          250,
 	}
 	assertConfig(t, got, want)
 }
