@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"math"
 	"os"
 	"reflect"
 	"strings"
@@ -31,6 +32,8 @@ var envNames = []string{
 	"NEWS_SCRAPER_CRAWLER_DOMAIN_RPS",
 	"NEWS_SCRAPER_CRAWLER_DOMAIN_BURST",
 	"NEWS_SCRAPER_CRAWLER_CHUNK_SIZE",
+	"NEWS_SCRAPER_SCHEDULER_INTERVAL",
+	"NEWS_SCRAPER_SCHEDULER_SHUTDOWN_TIMEOUT",
 }
 
 // testDBURL is a valid connection string used by tests that do not care about
@@ -147,6 +150,25 @@ func TestLoadCrawlerEnv(t *testing.T) {
 	}
 	if got.Crawler != wantCrawler {
 		t.Fatalf("crawler = %+v, want %+v", got.Crawler, wantCrawler)
+	}
+}
+
+func TestLoadSchedulerEnv(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("NEWS_SCRAPER_SCHEDULER_INTERVAL", "20m")
+	t.Setenv("NEWS_SCRAPER_SCHEDULER_SHUTDOWN_TIMEOUT", "45s")
+
+	got, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+
+	wantScheduler := config.SchedulerConfig{
+		Interval:        20 * time.Minute,
+		ShutdownTimeout: 45 * time.Second,
+	}
+	if got.Scheduler != wantScheduler {
+		t.Fatalf("scheduler = %+v, want %+v", got.Scheduler, wantScheduler)
 	}
 }
 
@@ -340,6 +362,51 @@ func TestLoadErrors(t *testing.T) {
 			name:    "env crawler chunk size is above the maximum",
 			env:     map[string]string{"NEWS_SCRAPER_CRAWLER_CHUNK_SIZE": "1001"},
 			wantErr: []string{"crawler.chunk_size"},
+		},
+		{
+			name:    "env crawler domain rps is NaN",
+			env:     map[string]string{"NEWS_SCRAPER_CRAWLER_DOMAIN_RPS": "NaN"},
+			wantErr: []string{"crawler.domain_rps"},
+		},
+		{
+			name:    "env crawler domain rps is infinite",
+			env:     map[string]string{"NEWS_SCRAPER_CRAWLER_DOMAIN_RPS": "Inf"},
+			wantErr: []string{"crawler.domain_rps"},
+		},
+		{
+			name:    "invalid env scheduler interval",
+			env:     map[string]string{"NEWS_SCRAPER_SCHEDULER_INTERVAL": "soon"},
+			wantErr: []string{"NEWS_SCRAPER_SCHEDULER_INTERVAL", "duration"},
+		},
+		{
+			name:    "zero env scheduler interval",
+			env:     map[string]string{"NEWS_SCRAPER_SCHEDULER_INTERVAL": "0s"},
+			wantErr: []string{"scheduler.interval"},
+		},
+		{
+			name:    "env scheduler interval below the minimum",
+			env:     map[string]string{"NEWS_SCRAPER_SCHEDULER_INTERVAL": "59s"},
+			wantErr: []string{"scheduler.interval"},
+		},
+		{
+			name:    "env scheduler interval above the maximum",
+			env:     map[string]string{"NEWS_SCRAPER_SCHEDULER_INTERVAL": "25h"},
+			wantErr: []string{"scheduler.interval"},
+		},
+		{
+			name:    "invalid env scheduler shutdown timeout",
+			env:     map[string]string{"NEWS_SCRAPER_SCHEDULER_SHUTDOWN_TIMEOUT": "later"},
+			wantErr: []string{"NEWS_SCRAPER_SCHEDULER_SHUTDOWN_TIMEOUT", "duration"},
+		},
+		{
+			name:    "zero env scheduler shutdown timeout",
+			env:     map[string]string{"NEWS_SCRAPER_SCHEDULER_SHUTDOWN_TIMEOUT": "0s"},
+			wantErr: []string{"scheduler.shutdown_timeout"},
+		},
+		{
+			name:    "env scheduler shutdown timeout above the maximum",
+			env:     map[string]string{"NEWS_SCRAPER_SCHEDULER_SHUTDOWN_TIMEOUT": "5m1s"},
+			wantErr: []string{"scheduler.shutdown_timeout"},
 		},
 	}
 
@@ -609,6 +676,65 @@ func TestValidate(t *testing.T) {
 				cfg.Crawler.ChunkSize = 1
 			},
 		},
+		{
+			name:    "crawler domain rps is NaN",
+			prepare: func(cfg *config.Config) { cfg.Crawler.DomainRPS = math.NaN() },
+			wantErr: "crawler.domain_rps",
+		},
+		{
+			name:    "scheduler interval zero",
+			prepare: func(cfg *config.Config) { cfg.Scheduler.Interval = 0 },
+			wantErr: "scheduler.interval",
+		},
+		{
+			name:    "scheduler interval below the minimum",
+			prepare: func(cfg *config.Config) { cfg.Scheduler.Interval = 59 * time.Second },
+			wantErr: "scheduler.interval",
+		},
+		{
+			name:    "scheduler interval above the maximum",
+			prepare: func(cfg *config.Config) { cfg.Scheduler.Interval = 25 * time.Hour },
+			wantErr: "scheduler.interval",
+		},
+		{
+			name: "scheduler interval at the bounds",
+			prepare: func(cfg *config.Config) {
+				cfg.Scheduler.Interval = time.Minute
+			},
+		},
+		{
+			name: "scheduler interval at the upper bound",
+			prepare: func(cfg *config.Config) {
+				cfg.Scheduler.Interval = 24 * time.Hour
+			},
+		},
+		{
+			name:    "scheduler shutdown timeout zero",
+			prepare: func(cfg *config.Config) { cfg.Scheduler.ShutdownTimeout = 0 },
+			wantErr: "scheduler.shutdown_timeout",
+		},
+		{
+			name:    "scheduler shutdown timeout negative",
+			prepare: func(cfg *config.Config) { cfg.Scheduler.ShutdownTimeout = -time.Second },
+			wantErr: "scheduler.shutdown_timeout",
+		},
+		{
+			name:    "scheduler shutdown timeout above the maximum",
+			prepare: func(cfg *config.Config) { cfg.Scheduler.ShutdownTimeout = 5*time.Minute + time.Second },
+			wantErr: "scheduler.shutdown_timeout",
+		},
+		{
+			name: "scheduler shutdown timeout at the bounds",
+			prepare: func(cfg *config.Config) {
+				cfg.Scheduler.ShutdownTimeout = time.Second
+			},
+		},
+		{
+			name: "scheduler shutdown timeout at the upper bound",
+			prepare: func(cfg *config.Config) {
+				cfg.Scheduler.ShutdownTimeout = 5 * time.Minute
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -654,6 +780,8 @@ func TestLoadEnvOverridesDefaults(t *testing.T) {
 	t.Setenv("NEWS_SCRAPER_CRAWLER_DOMAIN_RPS", "2.5")
 	t.Setenv("NEWS_SCRAPER_CRAWLER_DOMAIN_BURST", "4")
 	t.Setenv("NEWS_SCRAPER_CRAWLER_CHUNK_SIZE", "250")
+	t.Setenv("NEWS_SCRAPER_SCHEDULER_INTERVAL", "20m")
+	t.Setenv("NEWS_SCRAPER_SCHEDULER_SHUTDOWN_TIMEOUT", "45s")
 
 	got, err := config.Load()
 	if err != nil {
@@ -681,6 +809,10 @@ func TestLoadEnvOverridesDefaults(t *testing.T) {
 		DomainRPS:          2.5,
 		DomainBurst:        4,
 		ChunkSize:          250,
+	}
+	want.Scheduler = config.SchedulerConfig{
+		Interval:        20 * time.Minute,
+		ShutdownTimeout: 45 * time.Second,
 	}
 	assertConfig(t, got, want)
 }

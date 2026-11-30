@@ -7,6 +7,7 @@
 package config
 
 import (
+	"math"
 	"net/url"
 	"os"
 	"slices"
@@ -38,6 +39,9 @@ const (
 	envCrawlerDomainRPS          = "NEWS_SCRAPER_CRAWLER_DOMAIN_RPS"
 	envCrawlerDomainBurst        = "NEWS_SCRAPER_CRAWLER_DOMAIN_BURST"
 	envCrawlerChunkSize          = "NEWS_SCRAPER_CRAWLER_CHUNK_SIZE"
+
+	envSchedulerInterval        = "NEWS_SCRAPER_SCHEDULER_INTERVAL"
+	envSchedulerShutdownTimeout = "NEWS_SCRAPER_SCHEDULER_SHUTDOWN_TIMEOUT"
 )
 
 const (
@@ -88,6 +92,16 @@ const (
 	maxCrawlerDomainBurst            = 10
 	minCrawlerChunkSize              = 1
 	maxCrawlerChunkSize              = 1000
+
+	// The first crawl starts as soon as the application starts; these values
+	// apply to later triggers. The interval floor stops a typo from turning the
+	// service into a stress test, and the shutdown timeout is a backstop for a
+	// crawl that ignores cancellation.
+	defaultSchedulerInterval        = 15 * time.Minute
+	defaultSchedulerShutdownTimeout = 30 * time.Second
+	minSchedulerInterval            = time.Minute
+	maxSchedulerInterval            = 24 * time.Hour
+	maxSchedulerShutdownTimeout     = 5 * time.Minute
 )
 
 var (
@@ -98,12 +112,13 @@ var (
 
 // Config is the complete configuration of the crawler.
 type Config struct {
-	App     AppConfig
-	Log     LogConfig
-	DB      DBConfig
-	Feed    FeedConfig
-	Extract ExtractConfig
-	Crawler CrawlerConfig
+	App       AppConfig
+	Log       LogConfig
+	DB        DBConfig
+	Feed      FeedConfig
+	Extract   ExtractConfig
+	Crawler   CrawlerConfig
+	Scheduler SchedulerConfig
 }
 
 // AppConfig describes the running application.
@@ -179,6 +194,16 @@ type CrawlerConfig struct {
 	ChunkSize int
 }
 
+// SchedulerConfig describes when crawls run and how long shutdown may wait.
+type SchedulerConfig struct {
+	// Interval is the time between scheduled crawl triggers. The first crawl
+	// starts immediately when the application starts.
+	Interval time.Duration
+	// ShutdownTimeout bounds how long a cancelled crawl may take to end before
+	// the application stops without it.
+	ShutdownTimeout time.Duration
+}
+
 // Default returns the configuration used when no environment variable is
 // present.
 func Default() Config {
@@ -207,6 +232,10 @@ func Default() Config {
 			DomainRPS:          defaultCrawlerDomainRPS,
 			DomainBurst:        defaultCrawlerDomainBurst,
 			ChunkSize:          defaultCrawlerChunkSize,
+		},
+		Scheduler: SchedulerConfig{
+			Interval:        defaultSchedulerInterval,
+			ShutdownTimeout: defaultSchedulerShutdownTimeout,
 		},
 	}
 }
@@ -276,7 +305,7 @@ func (c Config) Validate() error {
 	if c.Crawler.ArticleConcurrency < minCrawlerConcurrency || c.Crawler.ArticleConcurrency > maxCrawlerConcurrency {
 		return eris.Errorf("crawler.article_concurrency: %d is invalid; allowed range is %d..%d", c.Crawler.ArticleConcurrency, minCrawlerConcurrency, maxCrawlerConcurrency)
 	}
-	if c.Crawler.DomainRPS <= 0 || c.Crawler.DomainRPS > maxCrawlerDomainRPS {
+	if math.IsNaN(c.Crawler.DomainRPS) || c.Crawler.DomainRPS <= 0 || c.Crawler.DomainRPS > maxCrawlerDomainRPS {
 		return eris.Errorf("crawler.domain_rps: %g is invalid; allowed range is (0, %g]", c.Crawler.DomainRPS, maxCrawlerDomainRPS)
 	}
 	if c.Crawler.DomainBurst < minCrawlerDomainBurst || c.Crawler.DomainBurst > maxCrawlerDomainBurst {
@@ -284,6 +313,12 @@ func (c Config) Validate() error {
 	}
 	if c.Crawler.ChunkSize < minCrawlerChunkSize || c.Crawler.ChunkSize > maxCrawlerChunkSize {
 		return eris.Errorf("crawler.chunk_size: %d is invalid; allowed range is %d..%d", c.Crawler.ChunkSize, minCrawlerChunkSize, maxCrawlerChunkSize)
+	}
+	if c.Scheduler.Interval < minSchedulerInterval || c.Scheduler.Interval > maxSchedulerInterval {
+		return eris.Errorf("scheduler.interval: %s is invalid; allowed range is %s..%s", c.Scheduler.Interval, minSchedulerInterval, maxSchedulerInterval)
+	}
+	if c.Scheduler.ShutdownTimeout <= 0 || c.Scheduler.ShutdownTimeout > maxSchedulerShutdownTimeout {
+		return eris.Errorf("scheduler.shutdown_timeout: %s is invalid; must be positive and at most %s", c.Scheduler.ShutdownTimeout, maxSchedulerShutdownTimeout)
 	}
 	return nil
 }
@@ -345,6 +380,8 @@ var envBindings = []envBinding{
 	{name: envCrawlerDomainRPS, apply: setFloat("crawler.domain_rps", func(c *Config) *float64 { return &c.Crawler.DomainRPS })},
 	{name: envCrawlerDomainBurst, apply: setInt("crawler.domain_burst", func(c *Config) *int { return &c.Crawler.DomainBurst })},
 	{name: envCrawlerChunkSize, apply: setInt("crawler.chunk_size", func(c *Config) *int { return &c.Crawler.ChunkSize })},
+	{name: envSchedulerInterval, apply: setDuration("scheduler.interval", func(c *Config) *time.Duration { return &c.Scheduler.Interval })},
+	{name: envSchedulerShutdownTimeout, apply: setDuration("scheduler.shutdown_timeout", func(c *Config) *time.Duration { return &c.Scheduler.ShutdownTimeout })},
 }
 
 // applyEnv overlays every documented variable that is present. A variable set
