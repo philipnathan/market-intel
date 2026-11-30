@@ -11,62 +11,63 @@ import (
 	"github.com/philipnathan/market-intel/apps/news-scraper/internal/app"
 	"github.com/philipnathan/market-intel/apps/news-scraper/internal/infra/config"
 	"github.com/philipnathan/market-intel/apps/news-scraper/internal/infra/log"
-	"github.com/philipnathan/market-intel/apps/news-scraper/internal/service/crawler"
 )
 
-// fakeCrawler stands in for the crawl flow so the app test needs no database.
-type fakeCrawler struct {
-	summary crawler.CrawlSummary
-	err     error
-	calls   int
+// fakeScheduler stands in for the periodic crawl loop so the app test needs no
+// timers or database.
+type fakeScheduler struct {
+	runs int
+	run  func(context.Context) error
 }
 
-func (f *fakeCrawler) CrawlAll(_ context.Context) (crawler.CrawlSummary, error) {
-	f.calls++
+func (f *fakeScheduler) Run(ctx context.Context) error {
+	f.runs++
 
-	return f.summary, f.err
-}
-
-func TestRunLogsTheSummaryAndStops(t *testing.T) {
-	var buf bytes.Buffer
-	logger := log.New("info", "json", &buf)
-
-	crawl := &fakeCrawler{
-		summary: crawler.CrawlSummary{
-			Sources: 2,
-			Counts:  crawler.Counts{Found: 4, Inserted: 3},
-		},
+	if f.run != nil {
+		return f.run(ctx)
 	}
 
-	if err := app.New(config.Default(), logger, crawl).Run(context.Background()); err != nil {
+	return nil
+}
+
+func TestRunStartsAndStopsTheScheduler(t *testing.T) {
+	var buf bytes.Buffer
+	logger := log.New("info", "json", &buf)
+	sched := &fakeScheduler{}
+
+	if err := app.New(config.Default(), logger, sched).Run(context.Background()); err != nil {
 		t.Fatalf("Run() returned error: %v", err)
 	}
 
-	if crawl.calls != 1 {
-		t.Fatalf("crawl calls = %d, want 1", crawl.calls)
+	if sched.runs != 1 {
+		t.Fatalf("scheduler runs = %d, want 1", sched.runs)
 	}
 
 	out := buf.String()
 	for _, want := range []string{
 		"news scraper starting",
-		"crawl finished",
-		`"sources":2`,
-		`"inserted":3`,
+		`"env":"development"`,
+		`"interval"`,
 		"news scraper stopping",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("output %q does not contain %q", out, want)
 		}
 	}
+	if strings.Contains(out, "crawl finished") {
+		t.Fatalf("app logged a crawl summary; the reporter owns it: %q", out)
+	}
 }
 
-func TestRunTreatsACancelledCrawlAsACleanStop(t *testing.T) {
+func TestRunTreatsACancelledSchedulerAsACleanStop(t *testing.T) {
 	var buf bytes.Buffer
 	logger := log.New("info", "json", &buf)
 
-	crawl := &fakeCrawler{err: fmt.Errorf("crawl: %w", context.Canceled)}
+	sched := &fakeScheduler{run: func(context.Context) error {
+		return fmt.Errorf("scheduler: %w", context.Canceled)
+	}}
 
-	if err := app.New(config.Default(), logger, crawl).Run(context.Background()); err != nil {
+	if err := app.New(config.Default(), logger, sched).Run(context.Background()); err != nil {
 		t.Fatalf("Run() returned error: %v", err)
 	}
 
@@ -76,28 +77,21 @@ func TestRunTreatsACancelledCrawlAsACleanStop(t *testing.T) {
 			t.Fatalf("output %q does not contain %q", out, want)
 		}
 	}
-	if strings.Contains(out, "crawl finished") {
-		t.Fatalf("cancelled crawl logged a summary: %q", out)
-	}
 }
 
-func TestRunReturnsACrawlError(t *testing.T) {
+func TestRunReturnsASchedulerError(t *testing.T) {
 	var buf bytes.Buffer
 	logger := log.New("info", "json", &buf)
 
-	boom := errors.New("crawl failed")
-	crawl := &fakeCrawler{err: boom}
+	boom := errors.New("scheduler failed")
+	sched := &fakeScheduler{run: func(context.Context) error { return boom }}
 
-	err := app.New(config.Default(), logger, crawl).Run(context.Background())
+	err := app.New(config.Default(), logger, sched).Run(context.Background())
 	if !errors.Is(err, boom) {
-		t.Fatalf("Run() error = %v, want the crawl error", err)
+		t.Fatalf("Run() error = %v, want the scheduler error", err)
 	}
 
-	out := buf.String()
-	if !strings.Contains(out, "news scraper starting") {
-		t.Fatalf("output %q does not contain the start line", out)
-	}
-	if strings.Contains(out, "crawl finished") {
-		t.Fatalf("failed crawl logged a summary: %q", out)
+	if !strings.Contains(buf.String(), "news scraper starting") {
+		t.Fatalf("output %q does not contain the start line", buf.String())
 	}
 }

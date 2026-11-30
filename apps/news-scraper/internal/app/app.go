@@ -1,6 +1,6 @@
 // Package app owns the lifecycle of the crawler: it receives the validated
-// configuration, the logger and the crawl operation, and runs one crawl. The
-// periodic scheduler replaces the one-shot call in a later milestone.
+// configuration, the logger and the scheduled crawl operation, and runs the
+// operation until the context ends.
 package app
 
 import (
@@ -10,67 +10,48 @@ import (
 	"github.com/rotisserie/eris"
 
 	"github.com/philipnathan/market-intel/apps/news-scraper/internal/infra/config"
-	"github.com/philipnathan/market-intel/apps/news-scraper/internal/service/crawler"
 )
 
-// Crawler is the crawl operation the app runs. It is declared here so the app
-// test can use a fake without a database. *crawler.Service implements it.
-type Crawler interface {
-	CrawlAll(ctx context.Context) (crawler.CrawlSummary, error)
+// Scheduler is the periodic crawl operation the app runs. It is declared here
+// so the app test can use a fake without timers or a database.
+// *scheduler.Scheduler implements it.
+type Scheduler interface {
+	Run(ctx context.Context) error
 }
 
-// App ties the configuration, the logger and the crawler together.
+// App ties the configuration, the logger and the scheduler together.
 type App struct {
-	cfg     config.Config
-	logger  *slog.Logger
-	crawler Crawler
+	cfg       config.Config
+	logger    *slog.Logger
+	scheduler Scheduler
 }
 
 // New returns an App. It only stores its dependencies; nothing runs until Run
 // is called.
-func New(cfg config.Config, logger *slog.Logger, crawl Crawler) *App {
-	return &App{cfg: cfg, logger: logger, crawler: crawl}
+func New(cfg config.Config, logger *slog.Logger, sched Scheduler) *App {
+	return &App{cfg: cfg, logger: logger, scheduler: sched}
 }
 
-// Run logs the start, performs one crawl, logs the aggregate summary and
-// returns. A cancelled context is a clean stop, so it returns nil; a later
-// milestone replaces this one-shot call with the periodic scheduler.
+// Run logs the start, runs the scheduler until the context ends and logs the
+// stop. The scheduler owns the crawl loop and the shutdown wait, so a
+// cancelled context is a clean stop.
 func (a *App) Run(ctx context.Context) error {
-	a.logger.Info("news scraper starting", "env", a.cfg.App.Env)
+	a.logger.Info("news scraper starting",
+		"env", a.cfg.App.Env,
+		"interval", a.cfg.Scheduler.Interval,
+	)
 
-	summary, err := a.crawler.CrawlAll(ctx)
-	if err != nil {
+	if err := a.scheduler.Run(ctx); err != nil {
 		if eris.Is(err, context.Canceled) {
 			a.logger.Info("news scraper stopping")
 
 			return nil
 		}
 
-		return eris.Wrap(err, "crawl all sources")
+		return eris.Wrap(err, "run scheduler")
 	}
 
-	a.logCrawlSummary(summary)
 	a.logger.Info("news scraper stopping")
 
 	return nil
-}
-
-// logCrawlSummary writes the aggregate result once, after the crawl, with the
-// same fields the per-source lines use.
-func (a *App) logCrawlSummary(summary crawler.CrawlSummary) {
-	a.logger.Info("crawl finished",
-		"sources", summary.Sources,
-		"unchanged_sources", summary.UnchangedSources,
-		"failed_sources", summary.FailedSources,
-		"found", summary.Found,
-		"invalid", summary.SkippedInvalid,
-		"duplicate", summary.SkippedDuplicate,
-		"existing", summary.SkippedExisting,
-		"extracted", summary.Extracted,
-		"failed_items", summary.FailedItems,
-		"failed_writes", summary.FailedWrites,
-		"inserted", summary.Inserted,
-		"conflicted", summary.Conflicted,
-		"duration", summary.Duration,
-	)
 }

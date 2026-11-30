@@ -7,18 +7,19 @@ import (
 	"github.com/philipnathan/market-intel/apps/news-scraper/internal/infra/extract"
 	"github.com/philipnathan/market-intel/apps/news-scraper/internal/infra/feed"
 	"github.com/philipnathan/market-intel/apps/news-scraper/internal/infra/worker"
+	"github.com/philipnathan/market-intel/apps/news-scraper/internal/scheduler"
 	"github.com/philipnathan/market-intel/apps/news-scraper/internal/service/content"
 	"github.com/philipnathan/market-intel/apps/news-scraper/internal/service/crawler"
 )
 
 // Services holds the services the app runs.
 type Services struct {
-	Crawler *crawler.Service
+	Scheduler *scheduler.Scheduler
 }
 
-// RegisterServices builds the crawl service and its adapters. It performs no
-// I/O and starts nothing; the HTTP clients connect on first use and the
-// workers only run when a crawl starts.
+// RegisterServices builds the crawl service, the scheduler and their adapters.
+// It performs no I/O and starts nothing; the HTTP clients connect on first use,
+// the workers only run when a crawl starts, and the scheduler starts in Run.
 func RegisterServices(cfg config.Config, logger *slog.Logger, repos Repositories) Services {
 	feeds := feed.New(feed.Options{
 		Timeout:      cfg.Feed.Timeout,
@@ -33,6 +34,7 @@ func RegisterServices(cfg config.Config, logger *slog.Logger, repos Repositories
 	})
 
 	resolver := content.New(pages, cfg.Extract.MinFeedContentChars)
+	report := newReporter(logger)
 
 	crawl := crawler.New(crawler.Options{
 		Sources:      repos.Sources,
@@ -42,9 +44,16 @@ func RegisterServices(cfg config.Config, logger *slog.Logger, repos Repositories
 		Limiter:      worker.NewLimiter(cfg.Crawler.DomainRPS, cfg.Crawler.DomainBurst),
 		SourcesPool:  worker.New(cfg.Crawler.SourceConcurrency),
 		ArticlesPool: worker.New(cfg.Crawler.ArticleConcurrency),
-		Reporter:     newReporter(logger),
+		Reporter:     report,
 		ChunkSize:    cfg.Crawler.ChunkSize,
 	})
 
-	return Services{Crawler: crawl}
+	return Services{
+		Scheduler: scheduler.New(scheduler.Options{
+			Interval:        cfg.Scheduler.Interval,
+			ShutdownTimeout: cfg.Scheduler.ShutdownTimeout,
+			Crawler:         crawl,
+			Reporter:        report,
+		}),
+	}
 }

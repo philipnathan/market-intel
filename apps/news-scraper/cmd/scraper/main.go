@@ -20,9 +20,9 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stderr))
 }
 
-// run loads the configuration, opens the database, performs one crawl and
-// returns. It returns the process exit code: 0 for a clean stop or help, 1 for
-// a runtime error and 2 for a usage error.
+// run loads the configuration, opens the database, runs scheduled crawls until
+// the context ends and returns. It returns the process exit code: 0 for a clean
+// stop or help, 1 for a runtime error and 2 for a usage error.
 //
 // The crawler takes no flags; it is configured with NEWS_SCRAPER_* variables.
 // The flag set exists so a removed flag or a stray argument is reported instead
@@ -78,7 +78,7 @@ func run(args []string, stderr io.Writer) int {
 	repositories := app.RegisterRepositories(db)
 	services := app.RegisterServices(cfg, logger, repositories)
 
-	if err := app.New(cfg, logger, services.Crawler).Run(ctx); err != nil {
+	if err := app.New(cfg, logger, services.Scheduler).Run(ctx); err != nil {
 		log.Err(logger, "run news scraper", err)
 		return 1
 	}
