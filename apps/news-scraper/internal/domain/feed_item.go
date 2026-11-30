@@ -31,3 +31,18 @@ type FeedItem struct {
 	// gives no usable date.
 	PublishedAt *time.Time
 }
+
+// FeedResult is the outcome of one feed read: the conditional-GET validators to
+// store and the parsed items, or NotModified when the server answered 304.
+// Validators belong to a successful parse, so a broken feed is not skipped by a
+// later 304.
+type FeedResult struct {
+	// NotModified is true for a 304; Items is then empty.
+	NotModified bool
+	// ETag and LastModified are the validators to store. They come from the
+	// response when present and are carried over from the request otherwise.
+	ETag         string
+	LastModified string
+	// Items are the parsed entries of a 200 response.
+	Items []FeedItem
+}
