@@ -4,6 +4,33 @@ Go service that crawls news RSS feeds, extracts the full article text and stores
 it in PostgreSQL (schema `news`) without duplicates. It is one app of the
 `market-intel` monorepo and owns its own schema, migrations and configuration.
 
+## How to run
+
+Prerequisites: Go 1.27.4 and Docker (for the compose PostgreSQL).
+
+From the repository root, start the shared database:
+
+```sh
+make up
+```
+
+Then, in `apps/news-scraper`:
+
+```sh
+make migrate-up
+make run
+```
+
+`make run` starts one crawl immediately and keeps crawling at
+`NEWS_SCRAPER_SCHEDULER_INTERVAL` (default `15m`) until you press Ctrl-C or send
+SIGTERM. A signal cancels the in-flight crawl and stops the process; shutdown
+waits at most `NEWS_SCRAPER_SCHEDULER_SHUTDOWN_TIMEOUT` (default `30s`). Logs go
+to stderr, and a later scheduled crawl stores no duplicate article.
+
+Every setting is a `NEWS_SCRAPER_*` environment variable documented in
+`.env.example`; the app reads no config file. The feeds to crawl are rows in
+`news.sources`, so adding a source is an `INSERT`, not a code change.
+
 ## Measured results
 
 Write path, 1000 synthetic articles (~2 KB body each) per iteration, 10
