@@ -9,6 +9,21 @@ Status: **MVP complete**. The app runs as a long-lived crawler with a
 configurable interval and a clean shutdown. It exposes no HTTP API yet; a later
 app will read the stored articles through an API rather than the tables.
 
+## Contents
+
+- [What it does](#what-it-does)
+- [Architecture](#architecture)
+- [Crawl flow](#crawl-flow)
+- [Repository layout](#repository-layout)
+- [How to run](#how-to-run)
+- [Configuration](#configuration)
+- [Database](#database)
+- [Testing](#testing)
+- [Measured results](#measured-results)
+- [Mistakes avoided](#mistakes-avoided)
+- [Limitations and next steps](#limitations-and-next-steps)
+- [Legal and ethical notes](#legal-and-ethical-notes)
+
 ## What it does
 
 - polls every enabled feed in `news.sources` on a configurable interval;
@@ -150,6 +165,14 @@ to stderr, and a later scheduled crawl stores no duplicate article.
 The default database URL points at the compose instance. Override it with
 `NEWS_SCRAPER_DB_URL` (the Makefile migration targets read the same variable).
 
+The binary reads environment variables only; it does **not** load `.env` by
+itself. To use the template, export it into the current shell first:
+
+```sh
+set -a; . ./.env; set +a
+make run
+```
+
 ### Add or disable a source
 
 Feeds are rows, not configuration files:
@@ -172,6 +195,7 @@ Structured logs go to stderr; stdout stays free for data. To keep a JSONL file,
 redirect the stream instead of letting the app manage files:
 
 ```sh
+mkdir -p logs
 make run 2> logs/news.jsonl
 ```
 
@@ -224,7 +248,8 @@ Two tables in schema `news`, created by goose migrations:
 - Timestamps are `timestamptz` and written in UTC. `published_at` is nullable
   because feeds may omit it; `category` and `categorized_at` stay nil until the
   later AI step.
-- Migrations are explicit: `make migrate-up` / `make migrate-down`. The app
+- Migrations are explicit: `make migrate-up` / `make migrate-down`, with
+  `make migrate-create MIGRATION_NAME=<snake_case_name>` to add one. The app
   never migrates on startup. The goose version table lives inside `news`.
 - An index on `published_at DESC NULLS LAST` supports the only planned listing
   order. A full-text index is deferred until a search query exists.
@@ -251,26 +276,34 @@ make lint              # golangci-lint, including integration-tagged files
 
 ## Measured results
 
-Write path, 1000 synthetic articles (~2 KB body each) per iteration, 10
-iterations, measured on 2026-11-30. The bulk path follows the crawl: the batch is
-split into the configured chunk size (500) and each chunk is one multi-row
-`INSERT`. The row-by-row path uses one prepared statement per row inside one
-transaction, so the comparison is about round trips rather than commit overhead.
+The write path has a benchmark, not just a claim: `BenchmarkBulkInsert` and
+`BenchmarkRowByRowInsert` in
+`internal/repository/article/bench_integration_test.go`. Each iteration writes
+1000 synthetic articles (~2 KB body each). The bulk path follows the crawl: the
+batch is split at the configured chunk size (500) and each chunk is one
+multi-row `INSERT`. The row-by-row path uses one prepared statement per row
+inside one transaction, so the comparison is about round trips rather than
+commit overhead.
 
-| Write path | Median time per 1000 rows | Throughput | Allocated |
+Last run, 2026-12-02: 10 iterations, 3 samples, Apple M3, 16 GB RAM, macOS 27.2,
+Go 1.27.4, Docker Desktop 29.9.2 (~8 GB VM), PostgreSQL 18-alpine.
+
+| Write path | Median per 1000 rows | Throughput | Allocated |
 |---|---:|---:|---:|
-| Chunked multi-row `INSERT` | ~32.5 ms | ~33,000 rows/s | ~30.5 MB |
-| Row-by-row `INSERT` in one transaction | ~134.8 ms | ~7,600 rows/s | ~7.6 MB |
+| Chunked multi-row `INSERT` | ~93 ms | ~13,000 rows/s | ~30.5 MB |
+| Row-by-row `INSERT` in one transaction | ~417 ms | ~2,600 rows/s | ~7.6 MB |
 
-The chunked bulk write is about 4x faster end to end. Row-by-row allocates less
-in total because it never builds a 1000-row statement, but the round trips
-dominate its time.
-
-Environment: Apple M3, 16 GB RAM, macOS 27.2, Go 1.27.4, PostgreSQL 18-alpine in
-Docker Desktop.
+The chunked write is roughly 4–6x faster end to end. Absolute times can differ
+by 2–4x between sessions on the same machine because they depend on Docker VM
+and disk I/O; the ratio is the durable result, not the rows/s. Treat this as a
+local measurement, not a production capacity claim. Row-by-row allocates less in
+total because it never builds a 1000-row statement, but the round trips dominate
+its time.
 
 Reproduce (Docker required; the benchmark starts its own disposable PostgreSQL
-container and never touches the development database):
+container and never touches the development database). The output prints
+`ns/op`, `rows/s` and allocated bytes per operation, so the table can be checked
+directly:
 
 ```sh
 go test -tags integration -run '^$' \
@@ -282,8 +315,9 @@ go test -tags integration -run '^$' \
 
 ## Mistakes avoided
 
-A review against the relevant points of *100 Go Mistakes*. Each row names the
-place that makes the mistake hard to repeat.
+A review against the relevant points of *100 Go Mistakes and How to Avoid Them*
+by Teiva Harsányi. Each row names the place that makes the mistake hard to
+repeat.
 
 | Pitfall | How this code avoids it |
 |---|---|
@@ -307,8 +341,10 @@ place that makes the mistake hard to repeat.
 
 - No HTTP API yet. Other apps will read articles through an API, not by querying
   `news.articles`; the API is the next milestone after the MVP.
-- No AI categorization. The `category` and `categorized_at` columns are ready
-  for it.
+- No AI categorization and no notifications. Both are planned as separate apps
+  (see the root [roadmap](../../README.md#roadmap)). The `category` and
+  `categorized_at` columns exist for the analyzer; whether it writes them
+  through an API or keeps categories in its own schema is still open.
 - No metrics, queue or deployment; the crawler is a single process. A restart is
   safe because a re-crawl is idempotent.
 - The per-host limiter and the robots.txt cache keep one small entry per
